@@ -1,0 +1,17 @@
+[package]
+name = "crypte-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cœur Crypte : lecture/écriture KDBX, CRUD d'entrées, générateur de mots de passe"
+
+[dependencies]
+keepass = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+rand = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
