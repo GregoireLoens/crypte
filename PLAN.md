@@ -1,12 +1,12 @@
-# GPass — Cadrage du projet
+# Crypte — Cadrage du projet
 
 > Gestionnaire de mots de passe **open source, local-first et zero-knowledge**, avec une UX moderne.
-> Nom de travail : **GPass** (renommable).
+> Nom : **Crypte** (décidé le 2026-12-08 ; « GPass » écarté — nom pollué dans la niche).
 
 ## 1. Vision
 
 KeePass a prouvé la valeur du modèle « tes secrets, chiffrés, sous ton contrôle ». Sa faiblesse : l'UX.
-GPass : **garder le modèle local-first / zero-knowledge, et livrer une expérience 2026-grade** (recherche instantanée, générateur, TOTP, autofill, monitoring de fuites).
+Crypte : **garder le modèle local-first / zero-knowledge, et livrer une expérience 2026-grade** (recherche instantanée, générateur, TOTP, autofill, monitoring de fuites).
 
 Références existantes et angle d'attaque :
 
@@ -16,7 +16,7 @@ Références existantes et angle d'attaque :
 | Bitwarden | Moderne, open source, autofill excellent | Architecture cloud-first (le self-hosted reste une infra à gérer) |
 | Strongbox / apps kdbx mobiles | Interop KeePass | UX/mobile only, peu de surface desktop moderne |
 
-**Le créneau GPass : UX desktop moderne + 100 % local + open source, avec export sans lock-in.**
+**Le créneau Crypte : UX desktop moderne + 100 % local + open source, avec export sans lock-in.**
 
 ### Principes non négociables
 1. **Local-first** : le coffre est un fichier sur la machine. Pas de compte, pas de serveur obligatoire.
@@ -35,11 +35,11 @@ Références existantes et angle d'attaque :
 |---|---|---|
 | Cœur (crypto, format, sync) | **Rust** | Safety mémoire, `zeroize`, un seul code réutilisable desktop/mobile/CLI |
 | Desktop | **Tauri 2** | Léger, natif, support mobile (iOS/Android) dans la v2 |
-| UI | **Svelte ou React** + Tailwind + shadcn/ui (Radix) | Moderne, accessible, rapide à produire |
+| UI | **Svelte** + Tailwind + Melt UI/Bits UI (accessibilité Radix) | Moderne, accessible, rapide à produire ; bundle léger, peu de boilerplate |
 | Extension navigateur | TypeScript | APIs navigateur (autofill, fill events) |
 | Mobile (plus tard) | Tauri 2 mobile, ou Flutter + FFI Rust | À caler selon l'appétit |
 
-Crates Rust à évaluer : `argon2` (Argon2id), `aes-gcm` / `chacha20poly1305`, `zeroize`, `ring`, `totp-rs`, et une crate de parsing **kdbx** (à vérifier : lecture + écriture KDBX 4).
+Crates Rust à évaluer : `argon2` (Argon2id), `aes-gcm` / `chacha20poly1305`, `zeroize`, `ring`, `totp-rs`, et une crate de parsing **kdbx** → ✅ résolu : crate `keepass` (voir §3, spike validé).
 
 Alternatives envisagées :
 - **Electron + TS** : le plus simple si profil JS, mais lourd ; crypto côté JS (libsodium-wrappers) avec risques liés au GC sur données sensibles.
@@ -49,27 +49,34 @@ Alternatives envisagées :
 
 ## 3. Format du coffre — DECIDÉ : `.kdbx` natif
 
-**Décision (2026-12-08) : Option A — GPass est un frontend moderne pour fichiers KDBX.**
+**Décision (2026-12-08) : Option A — Crypte est un frontend moderne pour fichiers KDBX.**
 - ✅ Interop immédiate : coffres existants, KeePassXC/KeePass 2, applis mobiles
 - ✅ Pas de format à inventer, MVP rapide, zéro lock-in (le fichier EST le standard)
 - ✅ Sync « gratuite » : l'utilisateur synchronise le `.kdbx` avec l'outil de son choix (Syncthing, Dropbox…) — cohérent avec le choix « local uniquement »
 - ⚠️ On accepte les contraintes du schéma kdbx (qui supporte pourtant groupes, historique, pièces jointes, champs custom, icônes)
 
-### Crates Rust candidates pour KDBX 3.1/4 (lecture + écriture)
+### Crates Rust candidates pour KDBX 3.1/4 (lecture + écriture) — SPIKE TERMINÉ ✅
 
-| Crate | État | Notes |
+**Verdict (2026-12-08) : cœur KDBX = crate `keepass` (sseemayer/keepass-rs, v0.18.7, MIT).**
+
+| Crate | Verdict spike | Notes |
 |---|---|---|
-| `keepass` (sseemayer/keepass-rs) | v0.18.7, très active, la plus téléchargée (~1,3 M) | Standard de fait, lecture + écriture, AES-KDF/Argon2 |
-| `keepass-ng` (ssrlive) | v0.12.0, active | Fork de `keepass` avec améliorations |
-| `keepassxcr` (tynes) | v0.3.1, mise à jour 2026-10 | Réimplémentation de keepassxc-cli, lecture + écriture 3.1/4.x |
-| `kdbx-rs` (tonyfinn) | v0.5.2, **dormant (2024)** | Parsing + création — à éviter |
+| `keepass` (sseemayer/keepass-rs) | ✅ **RETENU** — round-trip 14/14, MIT | v0.18.7, très active (164 versions, dernière release 2026-12-06, ~872 K téléchargements récents). Préserve les paramètres Argon2 (mémoire, itérations, parallélisme, version 19). Bonus roadmap : features `totp`, `challenge_response` (YubiKey), `serialization` (JSON) intégrées. |
+| `keepassxcr` (tynes) | ❌ Écarté — round-trip 14/14 mais **GPL-3.0-or-later** | v0.3.1, projet de 7 semaines (oct. 2026), 136 téléchargements. La licence GPL contaminerait Crypte si l'on vise MIT/Apache-2.0 (§6). À revoisir uniquement si Crypte passe en GPLv3. |
+| `keepass-ng` (ssrlive) | ❌ **DISQUALIFIÉ** — bug de corruption | Round-trip 14/14 en lecture, mais l'enregistrement corrompt les mots de passe de toutes les entrées (même non modifiées, historique compris). Reproduit avec un test no-op (`examples/ng-noop.rs`). |
+| `kdbx-rs` (tonyfinn) | ❌ Non testé — **dormant (2024)** | Parsing + création — à éviter. |
 
-**Spike obligatoire avant l'UI** : ouvrir un `.kdbx` réel créé avec KeePassXC et KeePass 2, lister, modifier, enregistrer, rouvrir dans KeePassXC → round-trip sans perte (métadonnées inconnues, icônes, pièces jointes, historique, champs protégés). C'est le risque technique n°1 du projet.
+**Méthode du spike** (`spike-kdbx/`) : fixture KDBX 4 générée avec pykeepass (groupes imbriqués, champs custom protégés/non protégés, pièce jointe, historique 2 versions), modifications Rust (nouvelle entrée, changement mot de passe + note), re-vérification complète avec pykeepass.
+
+**Contraintes à connaître avec `keepass`** :
+- N'écrit que du **KDBX 4.1** → `db.upgrade()?` avant `save()`. Acceptable : 4.1 = dernière version (KeePass 2.40+, KeePassXC ≥ 2.7 lisent 4.1) et KDF plus solide. La lecture 3.1/4.0 reste possible pour l'import.
+- `open`/`save` prennent le `DatabaseKey` **by value** → construire deux clés (détail d'API, pas un problème).
+- Les mots de passe en clair ne doivent jamais transiter par des logs → hygiène `zeroize`/`secrecy` côté Crypte (déjà validé dans le spike).
 
 ### Crypto (déléguée à la crate, spec KDBX)
 - KDF : **AES-KDF** ou **Argon2** (selon le fichier)
 - Flux interne : AES-256-CBC ou ChaCha20 (KDBX 4) ; intégrité SHA-256/HMAC selon la version
-- Ce que GPass ajoute par-dessus : `zeroize` sur les tampons sensibles, jamais de logs de secrets, écriture atomique + checksum
+- Ce que Crypte ajoute par-dessus : `zeroize` sur les tampons sensibles, jamais de logs de secrets, écriture atomique + checksum
 
 ## 4. Roadmap
 
@@ -125,11 +132,12 @@ Alternatives envisagées :
 - Tests : vecteurs officiels (Argon2, AES-GCM, TOTP), tests de round-trip kdbx, tests E2E UI
 - Audit externe : objectif v2 (au minimum une revue de sécurité publique)
 
-## 6. Licence & gouvernance (à décider)
+## 6. Licence & gouvernance — DECIDÉ : Apache-2.0
 
-- **MIT / Apache-2.0** : adoption max
-- **GPLv3 / AGPLv3** : interdit les forks propriétaires (choix de KeePassXC, Bitwarden…)
-- Projet solo ou visée communautaire ? → impacte CONTRIBUTING, revue de code, roadmap
+- **Licence retenue (2026-12-08) : Apache-2.0** — adoption max + brevet explicite (clause de brevets, utile face aux géants).
+- ✅ Compatible avec le cœur `keepass` (MIT) : du code MIT peut être lié dans un projet Apache-2.0.
+- ⚠️ Si l'on basculait un jour vers `keepassxcr` (GPL-3.0-or-later), Crypte serait **forcé** en GPLv3 (Apache-2.0 est incompatible avec GPLv3).
+- À ajouter au scaffold : fichier `LICENSE` (Apache-2.0), `NOTICE`, en-têtes de copyright, `SECURITY.md`.
 
 ## 7. Décisions & questions ouvertes
 
@@ -138,8 +146,9 @@ Alternatives envisagées :
 2. **Format** : `.kdbx` natif (option A, §3).
 3. **Sync** : local uniquement, pas de sync intégrée (§4).
 4. **Stack** : cœur Rust + Tauri 2 + UI web (§2).
+5. **Cœur KDBX** : crate `keepass` v0.18.7 (MIT) — spike validé round-trip 14/14, écriture en KDBX 4.1 (§3). `keepass-ng` disqualifié (corruption), `keepassxcr` écarté (GPL + trop jeune).
+6. **Licence** : **Apache-2.0** (§6) — compatible avec les dépendances MIT, clause de brevets.
+7. **Nom** : **Crypte** — libre sur crates.io, aucun conflit trouvé dans la niche (« GPass » était pollué : gpass.io, extension Chrome, app iOS, format Revelation, gopass…).
+8. **Framework UI** : **Svelte** + Tailwind + composants accessibles (Melt UI / Bits UI) — bundle léger, peu de boilerplate, écosystème Tauri de première classe.
 
-### À décider
-5. **Licence** : MIT/Apache-2.0 vs GPLv3/AGPLv3 (§6)
-6. **Framework UI** : Svelte vs React
-7. **Nom définitif** : GPass ou autre ?
+> ✅ **Toutes les décisions de cadrage sont prises.** Prochaine étape : scaffold du repo (git init, workspace Cargo `crypte-core` + app Tauri 2 + frontend Svelte, LICENSE Apache-2.0).
