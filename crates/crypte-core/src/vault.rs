@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use keepass::{db::fields, Database, DatabaseKey};
 use secrecy::{ExposeSecret, SecretString};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -42,7 +42,7 @@ pub struct EntryDetails {
 ///
 /// Les champs `None` laissent la valeur existante intacte (update) ;
 /// à la création, ils restent vides.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EntryDraft {
     pub title: String,
     pub username: Option<String>,

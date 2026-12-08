@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/crypte-core"]
-# "app/src-tauri" sera réajouté au scaffolding Tauri.
+members = ["crates/crypte-core", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +13,11 @@ secrecy = "0.8"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 thiserror = "2"
+
+# Optimisations release (voir https://tauri.app/concept/size/#cargo-configuration)
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

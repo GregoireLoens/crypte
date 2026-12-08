@@ -9,7 +9,7 @@ const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans `I`, `O` (ambigus)
 const DIGITS: &[u8] = b"23456789"; // sans 0, 1 (ambigus)
 const SYMBOLS: &[u8] = b"!#$%&()*+,-.:;=?@[]^{}~";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PasswordOptions {
     pub length: usize,
     pub lower: bool,
