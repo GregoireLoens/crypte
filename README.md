@@ -13,7 +13,7 @@ Gestionnaire de mots de passe **open source, local-first et zero-knowledge**, av
 |---|---|
 | Cœur (KDBX, crypto, CRUD) | Rust — crate [`keepass`](https://github.com/sseemayer/keepass-rs) |
 | Desktop | [Tauri 2](https://v2.tauri.app) (Windows / Linux / macOS) |
-| UI | Svelte + Tailwind |
+| UI | Svelte 5 + design tokens CSS (6 schémas) |
 
 ## Structure
 
@@ -22,13 +22,29 @@ crypte/
 ├── PLAN.md            # cadrage, décisions, roadmap
 ├── Makefile           # build / dev / check en une commande
 ├── scripts/
-│   └── build-release.sh
+│   ├── build-release.sh   # make build (AppImage + binaire dans dist/)
+│   └── install.sh         # installation / mise à jour en une ligne
 ├── crates/
 │   └── crypte-core/   # cœur Rust : ouverture/écriture kdbx, CRUD, générateur
 └── app/               # application Tauri 2 + frontend Svelte
 ```
 
-## Build — exécutable lançable
+## Installation (Linux x86-64)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GregoireLoens/crypte/main/scripts/install.sh | bash
+```
+
+Installe la dernière release (AppImage vérifiée par sommes SHA-256) :
+commande `crypte` dans `~/.local/bin`, icône et entrée dans le menu des applications.
+
+- **Mettre à jour** : relancer exactement la même commande (no-op si déjà à jour).
+- **Version précise** : ajouter `--version 0.1.0` (via `bash -s -- --version 0.1.0` après le pipe).
+- **Désinstaller** : `curl -fsSL https://raw.githubusercontent.com/GregoireLoens/crypte/main/scripts/install.sh | bash -s -- --uninstall`
+
+Depuis un clone, `./scripts/install.sh --from-build` installe l'AppImage de `dist/` sans réseau.
+
+## Build depuis les sources
 
 Prérequis : Rust, Node, et les dépendances système Tauri pour ta plateforme
 (https://v2.tauri.app/start/prerequisites/ — sous Linux : `webkit2gtk-4.1`, `gtk3`, etc.).
