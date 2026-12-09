@@ -22,6 +22,14 @@ export interface EntryDraft {
   notes?: string | null;
 }
 
+export interface GroupInfo {
+  name: string;
+  path: string;
+  depth: number;
+  entries: number;
+  total_entries: number;
+}
+
 export interface VaultStatus {
   path: string;
   dirty: boolean;

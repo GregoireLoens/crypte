@@ -19,6 +19,9 @@ pub enum Error {
     #[error("groupe introuvable : {0}")]
     GroupNotFound(String),
 
+    #[error("opération invalide sur les groupes : {0}")]
+    InvalidGroupOperation(String),
+
     #[error("options de génération invalides : {0}")]
     InvalidPasswordOptions(String),
 }
@@ -41,6 +44,8 @@ impl_keepass_from!(
     keepass::db::DatabaseOpenError,
     keepass::db::DatabaseSaveError,
     keepass::db::DatabaseUpgradeError,
+    keepass::db::DestinationGroupNotFoundError,
+    keepass::db::MoveGroupError,
 );
 
 /// Chemin du coffre concerné par une erreur (utile pour les messages UI).

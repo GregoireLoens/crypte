@@ -20,44 +20,82 @@
     (details.info.title.trim().charAt(0) || "?").toUpperCase(),
   );
 
+  // Estimation simple de force : longueur + diversité des classes.
+  const strength = $derived.by(() => {
+    const pw = details.password ?? "";
+    if (!pw) return null;
+    let score = 0;
+    if (pw.length >= 8) score++;
+    if (pw.length >= 14) score++;
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+    if (/\d/.test(pw) && /[^A-Za-z0-9]/.test(pw)) score++;
+    const labels = ["très faible", "faible", "correcte", "solide", "excellente"];
+    return { score: Math.min(score, 4), label: labels[Math.min(score, 4)], length: pw.length };
+  });
+
+  const copiedText = $derived(
+    copied === "pw"
+      ? "Mot de passe copié dans le presse-papiers."
+      : copied === "user"
+        ? "Identifiant copié dans le presse-papiers."
+        : copied === "url"
+          ? "URL copiée dans le presse-papiers."
+          : "",
+  );
+
   async function copy(value: string, what: string) {
     await copyWithAutoClear(value);
     copied = what;
-    setTimeout(() => (copied = ""), 1500);
+    setTimeout(() => (copied = ""), 4000);
   }
 </script>
 
 <section class="detail">
   <header class="detail-head">
-    <span class="detail-icon" aria-hidden="true">{initial}</span>
+    <span class="detail-logo" aria-hidden="true">{initial}</span>
     <div class="detail-title">
-      <strong>{details.info.title || "(sans titre)"}</strong>
+      <h3>{details.info.title || "(sans titre)"}</h3>
       {#if details.info.group}
-        <span>{details.info.group}</span>
+        <p>{details.info.group}</p>
       {/if}
     </div>
-    <div class="detail-head-actions">
-      <button
-        class="icon-btn danger"
-        title="Supprimer"
-        aria-label="Supprimer l’entrée"
-        onclick={ondelete}
-      >
-        <Icon name="trash" />
-      </button>
-    </div>
+    <span class="grow"></span>
+    <button
+      class="icon-btn danger"
+      title="Supprimer"
+      aria-label="Supprimer l’entrée"
+      onclick={ondelete}
+    >
+      <Icon name="trash" />
+    </button>
   </header>
 
-  <div class="detail-body">
+  <div class="detail-actions">
+    <button
+      class="btn filled"
+      disabled={!details.password}
+      onclick={() => copy(details.password ?? "", "pw")}
+    >
+      <Icon name="copy" />Copier le mot de passe
+    </button>
+    <button class="btn outlined" onclick={onedit}>
+      <Icon name="edit" />Modifier
+    </button>
+  </div>
+
+  <div class="detail-fields">
     {#if details.info.username}
-      <div class="detail-field">
-        <div class="field-copy">
-          <span class="field-label">Identifiant</span>
-          <span class="field-value" title={details.info.username}>
-            {details.info.username}
-          </span>
-        </div>
-        <div class="field-actions">
+      <div class="md-field has-trailing">
+        <input
+          id="detail-user"
+          readonly
+          placeholder=" "
+          value={details.info.username}
+          aria-label="Identifiant"
+          title={details.info.username}
+        />
+        <label for="detail-user">Identifiant</label>
+        <span class="trailing">
           <button
             class="icon-btn small"
             title={copied === "user" ? "Copié !" : "Copier l’identifiant"}
@@ -66,24 +104,24 @@
           >
             <Icon name={copied === "user" ? "check" : "copy"} />
           </button>
-        </div>
+        </span>
       </div>
     {/if}
 
-    <div class="detail-field">
-      <div class="field-copy">
-        <span class="field-label">Mot de passe</span>
-        {#if showPassword}
-          <span class="field-value mono" title={details.password ?? ""}>
-            {details.password ?? ""}
-          </span>
-        {:else}
-          <span class="field-value mono secret" aria-label="Mot de passe masqué">
-            {"•".repeat(Math.min(details.password?.length ?? 0, 24))}
-          </span>
-        {/if}
-      </div>
-      <div class="field-actions">
+    <div class="md-field has-trailing-2">
+      <input
+        id="detail-pw"
+        class="pw-input"
+        readonly
+        placeholder=" "
+        value={showPassword
+          ? (details.password ?? "")
+          : "•".repeat(Math.min(details.password?.length ?? 0, 24))}
+        aria-label={showPassword ? "Mot de passe" : "Mot de passe masqué"}
+        title={showPassword ? (details.password ?? "") : undefined}
+      />
+      <label for="detail-pw">Mot de passe</label>
+      <span class="trailing">
         <button
           class="icon-btn small"
           title={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
@@ -103,16 +141,21 @@
             <Icon name={copied === "pw" ? "check" : "copy"} />
           </button>
         {/if}
-      </div>
+      </span>
     </div>
 
     {#if details.info.url}
-      <div class="detail-field">
-        <div class="field-copy">
-          <span class="field-label">URL</span>
-          <span class="field-value mono" title={details.info.url}>{details.info.url}</span>
-        </div>
-        <div class="field-actions">
+      <div class="md-field has-trailing full">
+        <input
+          id="detail-url"
+          readonly
+          placeholder=" "
+          value={details.info.url}
+          aria-label="URL"
+          title={details.info.url}
+        />
+        <label for="detail-url">Site web</label>
+        <span class="trailing">
           <button
             class="icon-btn small"
             title={copied === "url" ? "Copié !" : "Copier l’URL"}
@@ -121,37 +164,45 @@
           >
             <Icon name={copied === "url" ? "check" : "copy"} />
           </button>
-        </div>
+        </span>
       </div>
     {/if}
 
     {#if details.notes}
-      <div class="detail-field">
-        <div class="field-copy">
-          <span class="field-label">Notes</span>
-          <span class="field-value notes-value">{details.notes}</span>
-        </div>
+      <div class="md-field full">
+        <textarea id="detail-notes" readonly placeholder=" " rows="3" aria-label="Notes">{details.notes}</textarea>
+        <label for="detail-notes">Notes</label>
       </div>
     {/if}
   </div>
 
-  <div class="detail-actions">
-    <button
-      class="btn filled compact"
-      disabled={!details.password}
-      onclick={() => copy(details.password ?? "", "pw")}
-    >
-      <Icon name={copied === "pw" ? "check" : "copy"} />
-      {copied === "pw" ? "Copié (20 s)" : "Copier le mot de passe"}
-    </button>
-    <button class="btn tonal compact" onclick={onedit}>
-      <Icon name="edit" />Modifier
-    </button>
-    <span class="detail-updated">
-      {copied === "pw"
-        ? "Presse-papiers effacé automatiquement"
-        : (details.info.group ?? "")}
-    </span>
+  {#if strength}
+    <div class="strength">
+      <span class="bars" aria-hidden="true">
+        {#each [0, 1, 2, 3] as i (i)}
+          <i class:on={i < strength.score}></i>
+        {/each}
+      </span>
+      <small>Force : {strength.label} · {strength.length} caractères</small>
+    </div>
+  {/if}
+
+  {#if details.info.group}
+    <div class="chip-row">
+      <span class="md-chip is-selected">
+        <Icon name="folder" />{details.info.group}
+      </span>
+    </div>
+  {/if}
+
+  <div class="detail-note">
+    {#if copied}
+      <div class="md-snackbar" role="status">
+        <Icon name="check-circle" />
+        <span>{copiedText}</span>
+        <button class="snack-action" onclick={() => (copied = "")}>Fermer</button>
+      </div>
+    {/if}
   </div>
 </section>
 
@@ -160,136 +211,131 @@
     display: flex;
     flex: 1;
     flex-direction: column;
+    gap: 18px;
     min-width: 0;
     min-height: 0;
-    background: var(--surface-container-lowest);
+    overflow-y: auto;
+    padding: 24px;
+    background: var(--md-sys-color-surface);
   }
 
   .detail-head {
     display: flex;
-    flex: 0 0 auto;
-    align-items: flex-start;
+    align-items: center;
     gap: 14px;
-    padding: 20px 24px 16px;
-    border-bottom: 1px solid var(--outline-variant);
-    background: var(--surface);
   }
 
-  .detail-icon {
+  .detail-logo {
     display: grid;
     place-items: center;
     width: 48px;
     height: 48px;
     flex: 0 0 auto;
-    border-radius: var(--radius-md);
-    background: var(--primary-container);
-    color: var(--on-primary-container);
-    font-family: var(--font-display);
-    font-size: 26px;
-    line-height: 1;
+    border-radius: 14px;
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    font-size: 20px;
+    font-weight: 600;
   }
 
   .detail-title {
     min-width: 0;
   }
 
-  .detail-title strong {
-    display: block;
+  .detail-title h3 {
+    margin: 0;
     overflow: hidden;
-    font-size: 1.35rem;
-    font-weight: 600;
-    line-height: 1.15;
-    letter-spacing: -0.02em;
+    font-size: 20px;
+    font-weight: 500;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
 
-  .detail-title span {
-    display: block;
-    margin-top: 4px;
+  .detail-title p {
+    margin: 2px 0 0;
     overflow: hidden;
-    color: var(--on-surface-variant);
-    font-size: 0.78rem;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 12px;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
 
-  .detail-head-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-  }
-
-  .detail-body {
+  .grow {
     flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 6px 24px 16px;
-  }
-
-  .detail-field {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
-    align-items: center;
-    padding: 11px 0;
-    border-bottom: 1px solid var(--outline-variant);
-  }
-
-  .detail-field:last-child {
-    border-bottom: 0;
-  }
-
-  .field-copy {
-    min-width: 0;
-  }
-
-  .field-value {
-    display: block;
-    overflow: hidden;
-    font-size: 0.9rem;
-    line-height: 1.4;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .field-value.mono {
-    font-size: 0.82rem;
-  }
-
-  .secret {
-    letter-spacing: 0.16em;
-  }
-
-  .notes-value {
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .field-actions {
-    display: flex;
-    align-items: center;
-    gap: 2px;
   }
 
   .detail-actions {
     display: flex;
-    flex: 0 0 auto;
-    align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
-    padding: 14px 24px;
-    border-top: 1px solid var(--outline-variant);
-    background: var(--surface);
   }
 
-  .detail-updated {
-    margin-left: auto;
-    overflow: hidden;
-    color: var(--on-surface-variant);
+  .detail-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .detail-fields .full {
+    grid-column: 1 / -1;
+  }
+
+  .has-trailing input {
+    padding-right: 52px;
+  }
+
+  .has-trailing-2 input {
+    padding-right: 88px;
+  }
+
+  .pw-input {
     font-family: var(--font-mono);
-    font-size: 0.62rem;
+    font-size: 13px;
+    letter-spacing: 0.05em;
+  }
+
+  .strength {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .strength .bars {
+    display: flex;
+    flex: 1;
+    gap: 4px;
+  }
+
+  .strength .bars i {
+    height: 6px;
+    flex: 1;
+    border-radius: 999px;
+    background: var(--md-sys-color-secondary-container);
+  }
+
+  .strength .bars i.on {
+    background: var(--md-sys-color-primary);
+  }
+
+  .strength small {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 11px;
     white-space: nowrap;
-    text-overflow: ellipsis;
+  }
+
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .detail-note {
+    margin-top: auto;
+  }
+
+  @media (max-width: 960px) {
+    .detail-fields {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

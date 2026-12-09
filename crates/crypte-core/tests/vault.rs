@@ -105,6 +105,91 @@ fn update_and_delete() {
 }
 
 #[test]
+fn groups_tree_counts_and_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("groups.kdbx");
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    vault.add_entry("Internet/GitHub", draft("GitHub")).unwrap();
+    vault.add_entry("Internet/GitHub", draft("GitLab")).unwrap();
+    vault
+        .add_entry("Internet/Mail", draft("Boîte mail"))
+        .unwrap();
+    vault.add_entry("", draft("Racine")).unwrap();
+
+    // Arbre en ordre préfixe, avec profondeurs et compteurs directs/totaux.
+    let groups = vault.groups();
+    let summary: Vec<(&str, usize, usize, usize)> = groups
+        .iter()
+        .map(|g| (g.path.as_str(), g.depth, g.entries, g.total_entries))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Internet", 0, 0, 3),
+            ("Internet/GitHub", 1, 2, 2),
+            ("Internet/Mail", 1, 1, 1),
+        ]
+    );
+
+    // La recherche matche aussi le chemin du dossier.
+    assert_eq!(vault.search("github").len(), 2); // titre + dossier des deux
+    assert_eq!(vault.search("internet/mail").len(), 1);
+    assert_eq!(vault.search("introuvable-xyz").len(), 0);
+}
+
+#[test]
+fn rename_move_delete_groups_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tree.kdbx");
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    let uuid = vault.add_entry("Internet/GitHub", draft("GitHub")).unwrap();
+    vault
+        .add_entry("Internet/Mail", draft("Boîte mail"))
+        .unwrap();
+
+    // Renommage d'un dossier feuille.
+    vault.rename_group("Internet/GitHub", "Code").unwrap();
+    assert_eq!(vault.entry(uuid).unwrap().info.group, "Internet/Code");
+
+    // Collision avec un sibling et nom invalide : refusés.
+    assert!(vault.rename_group("Internet/Code", "mail").is_err());
+    assert!(vault.rename_group("Internet/Code", "a/b").is_err());
+    assert!(vault.rename_group("Internet/Code", "  ").is_err());
+
+    // Déplacement d'entrée : le groupe cible est créé, le contenu suit.
+    vault.move_entry(uuid, "Banque/Cartes").unwrap();
+    let details = vault.entry(uuid).unwrap();
+    assert_eq!(details.info.group, "Banque/Cartes");
+    assert_eq!(details.password.as_deref(), Some("s3cr3t-!"));
+    assert_eq!(details.info.username.as_deref(), Some("gloens"));
+
+    // Groupe vide créé puis supprimé (avec son sous-groupe).
+    vault.create_group("Vide/Sous-vide").unwrap();
+    assert!(vault.groups().iter().any(|g| g.path == "Vide/Sous-vide"));
+    vault.delete_group("Vide").unwrap();
+    assert!(!vault.groups().iter().any(|g| g.path.starts_with("Vide")));
+    assert!(vault.delete_group("").is_err());
+
+    // Round-trip disque : l'arbre survit à la sauvegarde/réouverture.
+    vault.save().unwrap();
+    let reopened = Vault::open(&path, pw("master-pw")).unwrap();
+    let groups = reopened.groups();
+    let paths: Vec<&str> = groups.iter().map(|g| g.path.as_str()).collect();
+    // Le dossier source vidé par le déplacement persiste (groupe vide conservé).
+    assert_eq!(
+        paths,
+        [
+            "Internet",
+            "Internet/Code",
+            "Internet/Mail",
+            "Banque",
+            "Banque/Cartes"
+        ]
+    );
+    assert_eq!(reopened.entry(uuid).unwrap().info.group, "Banque/Cartes");
+}
+
+#[test]
 fn entry_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("empty.kdbx");

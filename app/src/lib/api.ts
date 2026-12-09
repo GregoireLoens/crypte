@@ -5,6 +5,7 @@ import type {
   EntryDetails,
   EntryDraft,
   EntryInfo,
+  GroupInfo,
   PasswordOptions,
   VaultStatus,
 } from "./types";
@@ -36,8 +37,22 @@ export const entryAdd = (group: string, draft: EntryDraft) =>
 export const entryUpdate = (uuid: string, draft: EntryDraft) =>
   invoke<void>("entry_update", { uuid, draft });
 
+export const entryMove = (uuid: string, group: string) =>
+  invoke<void>("entry_move", { uuid, group });
+
 export const entryDelete = (uuid: string) =>
   invoke<void>("entry_delete", { uuid });
+
+export const groupsList = () => invoke<GroupInfo[]>("groups_list");
+
+export const groupCreate = (path: string) =>
+  invoke<void>("group_create", { path });
+
+export const groupRename = (path: string, name: string) =>
+  invoke<void>("group_rename", { path, name });
+
+export const groupDelete = (path: string) =>
+  invoke<void>("group_delete", { path });
 
 export const generatePassword = (options: PasswordOptions) =>
   invoke<string>("generate", { options });

@@ -12,7 +12,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crypte_core::generator::{generate_password, PasswordOptions};
-use crypte_core::vault::{EntryDetails, EntryDraft, EntryInfo, Vault};
+use crypte_core::vault::{EntryDetails, EntryDraft, EntryInfo, GroupInfo, Vault};
 
 type CmdResult<T> = std::result::Result<T, String>;
 
@@ -112,6 +112,30 @@ fn vault_status(state: State<'_, AppState>) -> CmdResult<Option<VaultStatus>> {
     }))
 }
 
+// -- Groupes (dossiers) --------------------------------------------------------
+
+#[tauri::command]
+fn groups_list(state: State<'_, AppState>) -> CmdResult<Vec<GroupInfo>> {
+    with_vault(state, |vault| Ok(vault.groups()))
+}
+
+#[tauri::command]
+fn group_create(state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    with_vault(state, |vault| vault.create_group(&path).map_err(to_string))
+}
+
+#[tauri::command]
+fn group_rename(state: State<'_, AppState>, path: String, name: String) -> CmdResult<()> {
+    with_vault(state, |vault| {
+        vault.rename_group(&path, &name).map_err(to_string)
+    })
+}
+
+#[tauri::command]
+fn group_delete(state: State<'_, AppState>, path: String) -> CmdResult<()> {
+    with_vault(state, |vault| vault.delete_group(&path).map_err(to_string))
+}
+
 // -- Entrées ------------------------------------------------------------------
 
 #[tauri::command]
@@ -147,6 +171,14 @@ fn entry_update(state: State<'_, AppState>, uuid: String, draft: EntryDraft) -> 
 }
 
 #[tauri::command]
+fn entry_move(state: State<'_, AppState>, uuid: String, group: String) -> CmdResult<()> {
+    let uuid = parse_uuid(&uuid)?;
+    with_vault(state, |vault| {
+        vault.move_entry(uuid, &group).map_err(to_string)
+    })
+}
+
+#[tauri::command]
 fn entry_delete(state: State<'_, AppState>, uuid: String) -> CmdResult<()> {
     let uuid = parse_uuid(&uuid)?;
     with_vault(state, |vault| vault.delete_entry(uuid).map_err(to_string))
@@ -176,11 +208,16 @@ pub fn run() {
             vault_lock,
             vault_save,
             vault_status,
+            groups_list,
+            group_create,
+            group_rename,
+            group_delete,
             entries_list,
             entries_search,
             entry_get,
             entry_add,
             entry_update,
+            entry_move,
             entry_delete,
             generate,
         ])

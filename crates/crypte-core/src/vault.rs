@@ -42,6 +42,20 @@ pub struct EntryDetails {
     pub notes: Option<String>,
 }
 
+/// Un groupe (dossier) du coffre, pour la navigation en arborescence.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupInfo {
+    pub name: String,
+    /// Chemin complet du groupe, ex. `Internet/Réseaux`.
+    pub path: String,
+    /// Profondeur dans l'arbre (0 = groupe de premier niveau).
+    pub depth: usize,
+    /// Entrées directement dans ce groupe.
+    pub entries: usize,
+    /// Entrées du groupe et de tous ses sous-groupes.
+    pub total_entries: usize,
+}
+
 /// Données pour créer ou mettre à jour une entrée.
 ///
 /// Les champs `None` laissent la valeur existante intacte (update) ;
@@ -139,7 +153,46 @@ impl Vault {
         out
     }
 
-    /// Recherche insensible à la casse sur titre, utilisateur, URL et notes.
+    /// Tous les groupes du coffre en ordre préfixe (parent avant enfants),
+    /// profondeurs et compteurs inclus — y compris les groupes vides,
+    /// pour reconstruire l'arborescence côté UI.
+    pub fn groups(&self) -> Vec<GroupInfo> {
+        let mut out = Vec::new();
+        for sub in self.db.root().groups() {
+            Self::collect_groups(&sub, "", 0, &mut out);
+        }
+        out
+    }
+
+    fn collect_groups(
+        group: &keepass::db::GroupRef<'_>,
+        prefix: &str,
+        depth: usize,
+        out: &mut Vec<GroupInfo>,
+    ) {
+        let path = Self::join(prefix, &group.name);
+        out.push(GroupInfo {
+            name: group.name.clone(),
+            path: path.clone(),
+            depth,
+            entries: group.entries().count(),
+            total_entries: Self::count_entries(group),
+        });
+        for sub in group.groups() {
+            Self::collect_groups(&sub, &path, depth + 1, out);
+        }
+    }
+
+    fn count_entries(group: &keepass::db::GroupRef<'_>) -> usize {
+        group.entries().count()
+            + group
+                .groups()
+                .map(|sub| Self::count_entries(&sub))
+                .sum::<usize>()
+    }
+
+    /// Recherche insensible à la casse sur titre, utilisateur, URL, notes
+    /// et chemin du groupe parent.
     pub fn search(&self, query: &str) -> Vec<EntryInfo> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -167,25 +220,34 @@ impl Vault {
     }
 
     /// Collecte les entrées aplaties ; `query = Some(q)` (déjà en minuscules)
-    /// ne garde que celles dont titre, utilisateur, URL ou notes contiennent `q`.
+    /// ne garde que celles dont titre, utilisateur, URL, notes ou chemin du
+    /// groupe contiennent `q`.
     fn collect(
         group: &keepass::db::GroupRef<'_>,
         prefix: &str,
         query: Option<&str>,
         out: &mut Vec<EntryInfo>,
     ) {
-        let path = Self::join(prefix, &group.name);
+        // La racine (parent absent) a un chemin vide, quel que soit son nom interne.
+        let path = if group.parent().is_none() {
+            prefix.to_string()
+        } else {
+            Self::join(prefix, &group.name)
+        };
         for entry in group.entries() {
             let matches = match query {
                 None => true,
-                Some(q) => [
-                    entry.get_title().unwrap_or(""),
-                    entry.get_username().unwrap_or(""),
-                    entry.get_url().unwrap_or(""),
-                    entry.get(fields::NOTES).unwrap_or(""),
-                ]
-                .iter()
-                .any(|v| v.to_lowercase().contains(q)),
+                Some(q) => {
+                    path.to_lowercase().contains(q)
+                        || [
+                            entry.get_title().unwrap_or(""),
+                            entry.get_username().unwrap_or(""),
+                            entry.get_url().unwrap_or(""),
+                            entry.get(fields::NOTES).unwrap_or(""),
+                        ]
+                        .iter()
+                        .any(|v| v.to_lowercase().contains(q))
+                }
             };
             if matches {
                 out.push(Self::entry_info(&entry, &path));
@@ -304,23 +366,123 @@ impl Vault {
         }
     }
 
+    /// Crée le groupe `path` (`A/B/C`, segments créés si absents).
+    /// Le chemin doit être non vide (la racine n'est pas un groupe créable).
+    pub fn create_group(&mut self, path: &str) -> Result<()> {
+        if path.split('/').all(|s| s.trim().is_empty()) {
+            return Err(Error::InvalidGroupOperation("chemin de groupe vide".into()));
+        }
+        self.ensure_group(path)?;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Renomme le groupe `path` (dernier segment remplacé par `new_name`).
+    /// Refuse la racine, un nom vide ou contenant `/`, et les collisions
+    /// avec un dossier sibling (les chemins doivent rester non ambigus).
+    pub fn rename_group(&mut self, path: &str, new_name: &str) -> Result<()> {
+        let name = new_name.trim();
+        if name.is_empty() || name.contains('/') {
+            return Err(Error::InvalidGroupOperation(
+                "nom de groupe vide ou contenant « / »".into(),
+            ));
+        }
+        let gid = self
+            .find_group(path)
+            .filter(|id| *id != self.db.root().id())
+            .ok_or_else(|| Error::GroupNotFound(path.to_string()))?;
+        let parent_id = {
+            let g = self
+                .db
+                .group(gid)
+                .ok_or_else(|| Error::GroupNotFound(path.to_string()))?;
+            g.parent().map(|p| p.id())
+        }
+        .ok_or_else(|| Error::InvalidGroupOperation("racine non renommable".into()))?;
+        let parent = self
+            .db
+            .group(parent_id)
+            .ok_or_else(|| Error::GroupNotFound(path.to_string()))?;
+        let collision = parent.groups().any(|sibling| {
+            sibling.id() != gid && sibling.name.to_lowercase() == name.to_lowercase()
+        });
+        if collision {
+            return Err(Error::InvalidGroupOperation(format!(
+                "un dossier « {name} » existe déjà ici"
+            )));
+        }
+        let mut group = self
+            .db
+            .group_mut(gid)
+            .ok_or_else(|| Error::GroupNotFound(path.to_string()))?;
+        group.name = name.to_string();
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Supprime le groupe `path` et tout son contenu (sous-groupes et
+    /// entrées incluses). La racine ne peut pas être supprimée.
+    pub fn delete_group(&mut self, path: &str) -> Result<()> {
+        let gid = self
+            .find_group(path)
+            .filter(|id| *id != self.db.root().id())
+            .ok_or_else(|| Error::GroupNotFound(path.to_string()))?;
+        let group = self
+            .db
+            .group_mut(gid)
+            .ok_or_else(|| Error::GroupNotFound(path.to_string()))?;
+        group.remove();
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Déplace une entrée vers le groupe `target_path` (créé si absent,
+    /// `""` = racine). Le déplacement est fait par la crate sur le nœud
+    /// existant : historique, pièces jointes et champs custom sont conservés.
+    pub fn move_entry(&mut self, uuid: Uuid, target_path: &str) -> Result<()> {
+        let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
+        let target = self.ensure_group(target_path)?;
+        if target == gid {
+            return Ok(());
+        }
+        let mut group = self
+            .db
+            .group_mut(gid)
+            .ok_or(Error::GroupNotFound(gid.to_string()))?;
+        let mut entry = group.entry_mut(eid).ok_or(Error::EntryNotFound(uuid))?;
+        entry.move_to(target)?;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Enfant de `parent` nommé `name` (comparaison insensible à la casse).
+    fn child_group(
+        db: &Database,
+        parent: keepass::db::GroupId,
+        name: &str,
+    ) -> Option<keepass::db::GroupId> {
+        db.group(parent)?
+            .groups()
+            .find(|g| g.name.to_lowercase() == name.trim().to_lowercase())
+            .map(|g| g.id())
+    }
+
+    /// ID du groupe `path` (`A/B/C`, insensible à la casse), `""` = racine.
+    fn find_group(&self, path: &str) -> Option<keepass::db::GroupId> {
+        let mut current = self.db.root().id();
+        for part in path.split('/').filter(|s| !s.trim().is_empty()) {
+            current = Self::child_group(&self.db, current, part)?;
+        }
+        Some(current)
+    }
+
     /// Retourne l'ID du groupe `path` (`A/B/C`, insensible à la casse),
     /// en créant les groupes manquants. `""` = racine.
     fn ensure_group(&mut self, path: &str) -> Result<keepass::db::GroupId> {
         let mut current = self.db.root().id();
         for part in path.split('/').filter(|s| !s.trim().is_empty()) {
             let part = part.trim();
-            let existing = {
-                let group = self
-                    .db
-                    .group(current)
-                    .ok_or(Error::GroupNotFound(current.to_string()))?;
-                let found = group
-                    .groups()
-                    .find(|g| g.name.eq_ignore_ascii_case(part))
-                    .map(|g| g.id());
-                found
-            };
+            let existing = Self::child_group(&self.db, current, part);
             current = match existing {
                 Some(id) => id,
                 None => {

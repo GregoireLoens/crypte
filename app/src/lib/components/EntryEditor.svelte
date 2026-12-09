@@ -88,29 +88,29 @@
       </div>
     {/if}
 
-    <div class="field">
-      <label class="field-label" for="f-title">Titre *</label>
+    <div class="md-field md-field--outlined">
       <!-- svelte-ignore a11y_autofocus -->
-      <input id="f-title" bind:value={draft.title} autofocus />
+      <input id="f-title" placeholder=" " bind:value={draft.title} autofocus />
+      <label for="f-title">Titre *</label>
     </div>
 
-    <div class="field">
-      <label class="field-label" for="f-group">Groupe (chemin, ex. `Internet/GitHub`)</label>
-      <input id="f-group" bind:value={group} placeholder="(racine)" />
+    <div class="md-field md-field--outlined">
+      <input id="f-group" placeholder=" " bind:value={group} />
+      <label for="f-group">Groupe (chemin, ex. Internet/GitHub)</label>
     </div>
 
-    <div class="field">
-      <label class="field-label" for="f-user">Identifiant</label>
-      <input id="f-user" bind:value={draft.username} />
+    <div class="md-field md-field--outlined">
+      <input id="f-user" placeholder=" " bind:value={draft.username} />
+      <label for="f-user">Identifiant</label>
     </div>
 
-    <div class="field">
-      <label class="field-label" for="f-pw">Mot de passe</label>
-      <div class="pw-row">
-        <input id="f-pw" bind:value={draft.password} />
+    <div class="md-field md-field--outlined pw-field">
+      <input id="f-pw" placeholder=" " bind:value={draft.password} />
+      <label for="f-pw">Mot de passe</label>
+      <span class="trailing">
         <button
           type="button"
-          class="icon-btn"
+          class="icon-btn small"
           title="Générateur de mots de passe"
           aria-label="Générateur de mots de passe"
           aria-expanded={showGen}
@@ -118,16 +118,17 @@
         >
           <Icon name="settings" />
         </button>
-      </div>
+      </span>
     </div>
 
     {#if showGen}
       <div class="gen">
         <div class="gen-options">
           <div class="len">
-            <label class="field-label" for="f-len">Longueur : {options.length}</label>
+            <label class="len-label" for="f-len">Longueur : {options.length}</label>
             <input
               id="f-len"
+              class="md-slider"
               type="range"
               min="8"
               max="64"
@@ -156,14 +157,14 @@
       </div>
     {/if}
 
-    <div class="field">
-      <label class="field-label" for="f-url">URL</label>
-      <input id="f-url" bind:value={draft.url} />
+    <div class="md-field md-field--outlined">
+      <input id="f-url" placeholder=" " bind:value={draft.url} />
+      <label for="f-url">URL</label>
     </div>
 
-    <div class="field">
-      <label class="field-label" for="f-notes">Notes</label>
-      <textarea id="f-notes" rows="4" bind:value={draft.notes}></textarea>
+    <div class="md-field md-field--outlined">
+      <textarea id="f-notes" placeholder=" " rows="4" bind:value={draft.notes}></textarea>
+      <label for="f-notes">Notes</label>
     </div>
 
     <div class="actions">
@@ -177,32 +178,30 @@
 
 <style>
   h3 {
-    margin: 0 0 var(--space-5);
-    font-family: var(--font-display);
-    font-size: 1.5rem;
-    font-weight: 400;
+    margin: 0 0 20px;
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 1.25;
   }
 
   .form-error {
-    margin-bottom: var(--space-4);
+    margin-bottom: 16px;
   }
 
-  .pw-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .modal .md-field {
+    margin-bottom: 14px;
   }
 
-  .pw-row input {
-    flex: 1;
+  .pw-field input {
+    padding-right: 52px;
   }
 
   .gen {
-    margin: -4px 0 14px;
+    margin: -2px 0 14px;
     padding: 14px;
-    border: 1px solid var(--outline-variant);
-    border-radius: var(--radius-sm);
-    background: var(--surface-container-low);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-small);
+    background: var(--md-sys-color-surface-container-lowest);
   }
 
   .gen-options {
@@ -211,8 +210,11 @@
     gap: 10px;
   }
 
-  .len input {
-    width: 100%;
+  .len-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 12px;
   }
 
   .checks {
@@ -233,11 +235,11 @@
     min-width: 0;
     padding: 8px 10px;
     overflow-x: auto;
-    border-radius: var(--radius-sm);
-    background: var(--surface-container-highest);
-    color: var(--on-surface);
+    border-radius: var(--md-sys-shape-corner-extra-small);
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
     font-family: var(--font-mono);
-    font-size: 0.8rem;
+    font-size: 13px;
     white-space: nowrap;
   }
 
@@ -245,6 +247,6 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    margin-top: 18px;
+    margin-top: 24px;
   }
 </style>

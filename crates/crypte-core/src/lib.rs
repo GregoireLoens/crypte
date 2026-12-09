@@ -23,4 +23,4 @@ pub mod generator;
 pub mod vault;
 
 pub use error::{Error, Result};
-pub use vault::{EntryDetails, EntryDraft, EntryInfo, Vault};
+pub use vault::{EntryDetails, EntryDraft, EntryInfo, GroupInfo, Vault};

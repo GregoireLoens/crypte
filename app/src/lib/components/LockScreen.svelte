@@ -72,23 +72,17 @@
   </div>
 
   {#if mode === "choose"}
-    <div class="panel card">
-      <img
-        class="mark mark-light"
-        src="/logo/crypte-icon.svg"
-        alt=""
-        aria-hidden="true"
-        width="56"
-        height="56"
-      />
-      <img
-        class="mark mark-dark"
-        src="/logo/crypte-icon-monochrome-inverse.svg"
-        alt=""
-        aria-hidden="true"
-        width="56"
-        height="56"
-      />
+    <div class="card">
+      <svg class="brand-door" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+        <defs>
+          <mask id="lock-keyhole" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+            <rect width="64" height="64" fill="#fff" />
+            <circle cx="32" cy="32" r="3.5" fill="#000" />
+            <path d="M30.2 34h3.6l1 7.1a1.3 1.3 0 0 1-1.3 1.5h-2a1.3 1.3 0 0 1-1.3-1.5Z" fill="#000" />
+          </mask>
+        </defs>
+        <path d="M18 50V30a14 14 0 0 1 28 0v20Z" mask="url(#lock-keyhole)" />
+      </svg>
       <h1>Crypte</h1>
       <p class="muted tagline">Gestionnaire de mots de passe local, compatible KeePass.</p>
       <div class="actions">
@@ -99,7 +93,7 @@
       </div>
     </div>
   {:else}
-    <form class="panel card" onsubmit={submit}>
+    <form class="card" onsubmit={submit}>
       <h1 class="form-title">{mode === "create" ? "Nouveau coffre" : "Coffre verrouillé"}</h1>
       <p class="muted mono filename" title={path}>{path}</p>
 
@@ -110,22 +104,31 @@
         </div>
       {/if}
 
-      <div class="field">
-        <label class="field-label" for="pw">Mot de passe maître</label>
+      <div class="md-field md-field--outlined">
         <!-- svelte-ignore a11y_autofocus -->
         <input
           id="pw"
           type="password"
+          placeholder=" "
           autocomplete="current-password"
+          aria-label="Mot de passe maître"
           bind:value={password}
           autofocus
         />
+        <label for="pw">Mot de passe maître</label>
       </div>
 
       {#if mode === "create"}
-        <div class="field">
-          <label class="field-label" for="pw2">Confirmation</label>
-          <input id="pw2" type="password" autocomplete="new-password" bind:value={confirm} />
+        <div class="md-field md-field--outlined">
+          <input
+            id="pw2"
+            type="password"
+            placeholder=" "
+            autocomplete="new-password"
+            aria-label="Confirmation"
+            bind:value={confirm}
+          />
+          <label for="pw2">Confirmation</label>
         </div>
       {/if}
 
@@ -157,6 +160,7 @@
     align-items: center;
     justify-content: center;
     padding: var(--space-6);
+    background-color: var(--md-sys-color-surface-container-low);
   }
 
   .scheme-slot {
@@ -167,66 +171,60 @@
 
   .card {
     width: min(440px, 92vw);
-    padding: var(--space-8) var(--space-6);
+    padding: 28px;
     text-align: center;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-3);
+    border-radius: var(--md-sys-shape-corner-extra-large);
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface);
+    box-shadow: var(--md-sys-elevation-level3);
+    --field-label-bg: var(--md-sys-color-surface-container-high);
   }
 
-  .mark {
-    width: 56px;
-    height: 56px;
-    margin-bottom: var(--space-4);
-  }
-
-  .mark-dark {
-    display: none;
-  }
-
-  :global([data-mode="dark"]) .mark-light {
-    display: none;
-  }
-
-  :global([data-mode="dark"]) .mark-dark {
-    display: inline-block;
+  .brand-door {
+    fill: var(--md-sys-color-primary);
+    margin: 4px auto 14px;
   }
 
   h1 {
-    margin: 0 0 var(--space-2);
-    font-family: var(--font-display);
-    font-size: 2.1rem;
-    font-weight: 400;
-    letter-spacing: 0.01em;
+    margin: 0 0 8px;
+    font-size: 28px;
+    font-weight: 500;
+    line-height: 1.25;
   }
 
   .form-title {
-    font-size: 1.6rem;
+    font-size: 24px;
+    text-align: left;
+    margin-bottom: 6px;
   }
 
   .tagline {
-    margin: 0 0 var(--space-6);
-    font-size: 0.9rem;
+    margin: 0 0 24px;
+    font-size: 14px;
+    line-height: 1.5;
   }
 
   .filename {
-    font-size: 0.78rem;
+    font-size: 12px;
     word-break: break-all;
-    margin: 0 0 var(--space-5);
+    margin: 0 0 20px;
+    text-align: left;
   }
 
   .error-banner {
-    margin-bottom: var(--space-4);
+    margin-bottom: 16px;
+    text-align: left;
+  }
+
+  .card .md-field {
+    margin-bottom: 14px;
     text-align: left;
   }
 
   .actions {
     display: flex;
-    gap: var(--space-3);
-    justify-content: center;
-    margin-top: var(--space-5);
-  }
-
-  .field {
-    text-align: left;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 20px;
   }
 </style>

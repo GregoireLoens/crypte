@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import * as api from "$lib/api";
-  import type { EntryDetails, EntryDraft, EntryInfo, VaultStatus } from "$lib/types";
+  import type {
+    EntryDetails,
+    EntryDraft,
+    EntryInfo,
+    GroupInfo,
+    VaultStatus,
+  } from "$lib/types";
   import Icon from "$lib/components/Icon.svelte";
   import LockScreen from "$lib/components/LockScreen.svelte";
   import SchemeSelect from "$lib/components/SchemeSelect.svelte";
@@ -12,10 +18,22 @@
   let unlocked = $state(false);
   let status = $state<VaultStatus | null>(null);
   let entries = $state<EntryInfo[]>([]);
+  let groups = $state<GroupInfo[]>([]);
+  let selectedGroup = $state<string | null>(null);
   let query = $state("");
   let selected = $state<string | null>(null);
   let details = $state<EntryDetails | null>(null);
   let error = $state("");
+
+  // Création / renommage inline d'un dossier dans le rail.
+  let creatingGroup = $state(false);
+  let creatingDepth = $state(0);
+  let newGroupName = $state("");
+  let renamingPath = $state<string | null>(null);
+  let renamingName = $state("");
+
+  // Cible de glisser-déposer d'entrée (chemin de groupe, "" = racine).
+  let dropTarget = $state<string | null>(null);
 
   // Éditeur
   let editor = $state<
@@ -26,6 +44,20 @@
 
   const vaultName = $derived(
     status ? (status.path.split(/[\\/]/).pop() ?? status.path) : "",
+  );
+
+  const filteredEntries = $derived(
+    selectedGroup === null
+      ? entries
+      : entries.filter(
+          (e) => e.group === selectedGroup || e.group.startsWith(selectedGroup + "/"),
+        ),
+  );
+
+  const listTitle = $derived(
+    selectedGroup === null
+      ? "Coffre"
+      : (selectedGroup.split("/").pop() ?? selectedGroup),
   );
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -42,6 +74,7 @@
   async function refresh() {
     try {
       entries = query ? await api.entriesSearch(query) : await api.entriesList();
+      groups = await api.groupsList();
       status = await api.vaultStatus();
       if (selected && !entries.some((e) => e.uuid === selected)) {
         selected = null;
@@ -67,9 +100,118 @@
     }
   }
 
-  function selectAll() {
-    selected = null;
-    details = null;
+  /** Filtre la liste sur un dossier (`null` = toutes les entrées). */
+  function selectGroup(path: string | null) {
+    selectedGroup = path;
+    if (details && path !== null) {
+      const g = details.info.group;
+      if (g !== path && !g.startsWith(path + "/")) {
+        selected = null;
+        details = null;
+      }
+    }
+  }
+
+  function startCreateGroup() {
+    creatingDepth =
+      selectedGroup === null
+        ? 0
+        : (groups.find((g) => g.path === selectedGroup)?.depth ?? 0) + 1;
+    newGroupName = "";
+    creatingGroup = true;
+  }
+
+  async function commitCreateGroup() {
+    if (!creatingGroup) return;
+    creatingGroup = false;
+    const name = newGroupName.trim();
+    if (!name) return;
+    const path = selectedGroup ? `${selectedGroup}/${name}` : name;
+    try {
+      await api.groupCreate(path);
+      await refresh();
+      selectGroup(path);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  function startRenameGroup(group: GroupInfo) {
+    renamingPath = group.path;
+    renamingName = group.name;
+  }
+
+  async function commitRenameGroup() {
+    if (renamingPath === null) return;
+    const path = renamingPath;
+    const name = renamingName.trim();
+    renamingPath = null;
+    if (!name || name === path.split("/").pop()) return;
+    try {
+      await api.groupRename(path, name);
+      const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+      const newPath = parent ? `${parent}/${name}` : name;
+      if (selectedGroup === path || selectedGroup?.startsWith(path + "/")) {
+        selectedGroup = newPath + (selectedGroup.slice(path.length) || "");
+      }
+      await refresh();
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function deleteGroup(group: GroupInfo) {
+    const count = group.total_entries;
+    if (
+      !confirm(
+        `Supprimer le dossier « ${group.name} » ?\n` +
+          (count > 0
+            ? `Ses ${count} entrée(s) et sous-dossiers seront aussi supprimés.\n`
+            : "") +
+          "Enregistrez pour appliquer définitivement.",
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.groupDelete(group.path);
+      if (
+        selectedGroup === group.path ||
+        selectedGroup?.startsWith(group.path + "/")
+      ) {
+        selectGroup(null);
+        selected = null;
+        details = null;
+      }
+      await refresh();
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  function onGroupDragOver(event: DragEvent, path: string) {
+    event.preventDefault();
+    dropTarget = path;
+  }
+
+  function onGroupDragLeave(path: string) {
+    if (dropTarget === path) dropTarget = null;
+  }
+
+  async function onGroupDrop(event: DragEvent, path: string) {
+    event.preventDefault();
+    const uuid = event.dataTransfer?.getData("text/plain");
+    dropTarget = null;
+    if (!uuid) return;
+    try {
+      await api.entryMove(uuid, path);
+      await refresh();
+      if (uuid === selected) {
+        details = await api.entryGet(uuid);
+      }
+    } catch (e) {
+      setError(e);
+    }
   }
 
   function setError(e: unknown) {
@@ -88,6 +230,8 @@
     await api.vaultLock();
     unlocked = false;
     entries = [];
+    groups = [];
+    selectedGroup = null;
     selected = null;
     details = null;
     status = null;
@@ -95,7 +239,7 @@
   }
 
   function openNew() {
-    editor = { mode: "new", group: "" };
+    editor = { mode: "new", group: selectedGroup ?? "" };
   }
 
   function openEdit() {
@@ -122,6 +266,7 @@
       await selectEntry(uuid);
     } else if (editor?.mode === "edit") {
       const uuid = editor.uuid;
+      const previousGroup = editor.group;
       // En édition, les champs vides deviennent des chaînes vides
       // (le `None` signifierait « conserver la valeur existante »).
       await api.entryUpdate(uuid, {
@@ -131,6 +276,10 @@
         url: draft.url ?? "",
         notes: draft.notes ?? "",
       });
+      // Le champ Groupe déplace réellement l'entrée (historique conservé).
+      if (group !== previousGroup) {
+        await api.entryMove(uuid, group);
+      }
       editor = null;
       await refresh();
       await selectEntry(uuid);
@@ -172,22 +321,16 @@
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <img
-          class="mark-light"
-          src="/logo/crypte-icon.svg"
-          alt=""
-          aria-hidden="true"
-          width="18"
-          height="18"
-        />
-        <img
-          class="mark-dark"
-          src="/logo/crypte-icon-monochrome-inverse.svg"
-          alt=""
-          aria-hidden="true"
-          width="18"
-          height="18"
-        />
+        <svg class="brand-door" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+          <defs>
+            <mask id="topbar-keyhole" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+              <rect width="64" height="64" fill="#fff" />
+              <circle cx="32" cy="32" r="3.5" fill="#000" />
+              <path d="M30.2 34h3.6l1 7.1a1.3 1.3 0 0 1-1.3 1.5h-2a1.3 1.3 0 0 1-1.3-1.5Z" fill="#000" />
+            </mask>
+          </defs>
+          <path d="M18 50V30a14 14 0 0 1 28 0v20Z" mask="url(#topbar-keyhole)" />
+        </svg>
         <span class="brand-name">Crypte</span>
       </div>
       <span class="sep" aria-hidden="true"></span>
@@ -218,12 +361,105 @@
     <div class="content">
       <aside class="rail">
         <p class="rail-label">Coffre</p>
-        <button class="rail-item active" onclick={selectAll}>
-          <Icon name="grid" /><span>Toutes les entrées</span>
+        <button
+          class="rail-item"
+          class:active={selectedGroup === null}
+          class:drop-hover={dropTarget === ""}
+          onclick={() => selectGroup(null)}
+          ondragover={(e) => onGroupDragOver(e, "")}
+          ondragleave={() => onGroupDragLeave("")}
+          ondrop={(e) => onGroupDrop(e, "")}
+        >
+          <Icon name="grid" fill={selectedGroup === null} /><span>Toutes les entrées</span>
         </button>
         <button class="rail-item" onclick={openNew}>
           <Icon name="plus" /><span>Nouvelle entrée</span>
         </button>
+
+        <div class="group-tree" aria-label="Dossiers du coffre">
+          {#each groups as group (group.path)}
+            {#if renamingPath === group.path}
+              <div class="group-row editing" style="--depth:{group.depth}">
+                <Icon name="folder" />
+                <!-- svelte-ignore a11y_autofocus -->
+                <input
+                  class="group-edit-input"
+                  aria-label="Nouveau nom du dossier"
+                  bind:value={renamingName}
+                  autofocus
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") commitRenameGroup();
+                    if (e.key === "Escape") renamingPath = null;
+                  }}
+                  onblur={commitRenameGroup}
+                />
+              </div>
+            {:else}
+              <div
+                class="group-row"
+                role="group"
+                class:active={selectedGroup === group.path}
+                class:drop-hover={dropTarget === group.path}
+                style="--depth:{group.depth}"
+                ondragover={(e) => onGroupDragOver(e, group.path)}
+                ondragleave={() => onGroupDragLeave(group.path)}
+                ondrop={(e) => onGroupDrop(e, group.path)}
+              >
+                <button
+                  class="group-main"
+                  onclick={() => selectGroup(group.path)}
+                  aria-current={selectedGroup === group.path || undefined}
+                >
+                  <Icon name="folder" fill={selectedGroup === group.path} />
+                  <span class="group-name">{group.name}</span>
+                  <span class="group-count">{group.total_entries}</span>
+                </button>
+                <span class="group-actions">
+                  <button
+                    class="icon-btn mini"
+                    title="Renommer le dossier"
+                    aria-label={`Renommer ${group.name}`}
+                    onclick={() => startRenameGroup(group)}
+                  >
+                    <Icon name="edit" />
+                  </button>
+                  <button
+                    class="icon-btn mini danger"
+                    title="Supprimer le dossier"
+                    aria-label={`Supprimer ${group.name}`}
+                    onclick={() => deleteGroup(group)}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </span>
+              </div>
+            {/if}
+          {/each}
+
+          {#if creatingGroup}
+            <div class="group-row editing" style="--depth:{creatingDepth}">
+              <Icon name="folder" />
+              <!-- svelte-ignore a11y_autofocus -->
+              <input
+                class="group-edit-input"
+                placeholder="Nom du dossier"
+                aria-label="Nom du nouveau dossier"
+                bind:value={newGroupName}
+                autofocus
+                onkeydown={(e) => {
+                  if (e.key === "Enter") commitCreateGroup();
+                  if (e.key === "Escape") creatingGroup = false;
+                }}
+                onblur={commitCreateGroup}
+              />
+            </div>
+          {:else}
+            <button class="rail-item new-group" onclick={startCreateGroup}>
+              <Icon name="plus" /><span>Nouveau dossier</span>
+            </button>
+          {/if}
+        </div>
+
         <span class="rail-spacer"></span>
         <div class="rail-note">
           <span class="rail-note-label">Base locale</span>
@@ -239,31 +475,35 @@
       <section class="list-col" aria-label="Liste des entrées">
         <div class="list-head">
           <div>
-            <h2 class="list-title">Coffre</h2>
+            <h2 class="list-title">{listTitle}</h2>
             <p class="list-count">
-              {entries.length} entrée{entries.length > 1 ? "s" : ""} · chiffré
+              {filteredEntries.length} entrée{filteredEntries.length > 1 ? "s" : ""} · chiffré
             </p>
           </div>
-          <button
-            class="icon-btn filled-icon"
-            title="Nouvelle entrée"
-            aria-label="Nouvelle entrée"
-            onclick={openNew}
-          >
-            <Icon name="plus" />
-          </button>
         </div>
-        <div class="search-field">
-          <Icon name="search" />
+        <div class="md-field md-field--outlined search-field">
           <input
+            id="vault-search"
             type="search"
+            placeholder=" "
             aria-label="Rechercher dans le coffre"
-            placeholder="Rechercher dans le coffre…"
             bind:value={query}
             oninput={onSearchInput}
           />
+          <label for="vault-search">Rechercher…</label>
+          <span class="trailing">
+            <Icon name="search" />
+          </span>
         </div>
-        <EntryList {entries} {selected} onselect={selectEntry} />
+        <EntryList entries={filteredEntries} {selected} onselect={selectEntry} />
+        <button
+          class="md-fab md-fab--small app-fab"
+          title="Nouvelle entrée"
+          aria-label="Nouvelle entrée"
+          onclick={openNew}
+        >
+          <Icon name="plus" />
+        </button>
       </section>
 
       <main class="detail-col">
@@ -271,7 +511,16 @@
           <EntryDetail {details} onedit={openEdit} ondelete={onDelete} />
         {:else}
           <div class="placeholder">
-            <img src="/logo/crypte-icon.svg" alt="" aria-hidden="true" width="48" height="48" />
+            <svg class="brand-door" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true">
+              <defs>
+                <mask id="placeholder-keyhole" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+                  <rect width="64" height="64" fill="#fff" />
+                  <circle cx="32" cy="32" r="3.5" fill="#000" />
+                  <path d="M30.2 34h3.6l1 7.1a1.3 1.3 0 0 1-1.3 1.5h-2a1.3 1.3 0 0 1-1.3-1.5Z" fill="#000" />
+                </mask>
+              </defs>
+              <path d="M18 50V30a14 14 0 0 1 28 0v20Z" mask="url(#placeholder-keyhole)" />
+            </svg>
             <p class="muted">Sélectionnez une entrée, ou créez-en une nouvelle.</p>
             <button class="btn tonal compact" onclick={openNew}>
               <Icon name="plus" />Nouvelle entrée
@@ -308,56 +557,47 @@
     height: 100vh;
     display: flex;
     flex-direction: column;
-    background: var(--surface);
+    background: var(--md-sys-color-surface-container-low);
+    color: var(--md-sys-color-on-surface);
   }
 
-  /* Barre de titre (mock .window-chrome) */
+  /* Barre de titre (mock .app-topbar) */
   .topbar {
     display: flex;
     align-items: center;
     gap: 12px;
-    min-height: 48px;
-    padding: 6px 14px;
-    border-bottom: 1px solid var(--outline-variant);
-    background: var(--surface-container-low);
+    min-height: 60px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
   }
 
   .brand {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     min-width: 0;
-    font-size: 0.82rem;
+    font-size: 15px;
     font-weight: 600;
+    color: var(--md-sys-color-on-surface);
   }
 
-  .brand img {
-    width: 18px;
-    height: 18px;
-  }
-
-  .mark-dark {
-    display: none;
-  }
-
-  :global([data-mode="dark"]) .mark-light {
-    display: none;
-  }
-
-  :global([data-mode="dark"]) .mark-dark {
-    display: block;
+  .brand-door {
+    fill: var(--md-sys-color-primary);
+    flex: 0 0 auto;
   }
 
   .sep {
     width: 1px;
     height: 14px;
-    background: var(--outline-variant);
+    background: var(--md-sys-color-outline-variant);
   }
 
   .window-title {
     overflow: hidden;
-    color: var(--on-surface-variant);
-    font-size: 0.78rem;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 13px;
+    font-weight: 500;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
@@ -399,45 +639,194 @@
 
   .rail-label {
     margin: 4px 8px 6px;
-    color: var(--on-surface-variant);
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.12em;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
   }
 
   .rail-item {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     width: 100%;
-    min-height: 38px;
-    padding: 0 10px;
+    min-height: 40px;
+    padding: 0 12px 0 4px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: 16px;
     background: transparent;
-    color: var(--on-surface-variant);
-    font-size: 0.85rem;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 13px;
+    font-weight: 500;
     text-align: left;
     transition:
       background var(--duration) var(--ease),
       color var(--duration) var(--ease);
   }
 
+  /* Indicateur pilule M3 derrière l'icône de l'item actif (rail de navigation). */
   .rail-item :global(.icon) {
-    width: 17px;
-    height: 17px;
+    font-size: 22px;
+    padding: 4px 16px;
+    border-radius: 999px;
   }
 
   .rail-item:hover {
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .rail-item.active {
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .rail-item.active :global(.icon) {
+    background: var(--md-sys-color-secondary-container);
+  }
+
+  .rail-item.drop-hover {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
+  }
+
+  /* Arborescence des dossiers (groupes KDBX) */
+  .group-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .group-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: calc(8px + var(--depth, 0) * 16px);
+    border-radius: var(--radius-sm);
+    color: var(--on-surface-variant);
+    transition: background var(--duration) var(--ease), color var(--duration) var(--ease);
+  }
+
+  .group-row:hover {
     background: color-mix(in srgb, var(--on-surface) 6%, transparent);
     color: var(--on-surface);
   }
 
-  .rail-item.active {
-    background: var(--primary-container);
-    color: var(--on-primary-container);
-    font-weight: 600;
+  .group-row.active {
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .group-row.active .group-main :global(.icon) {
+    background: var(--md-sys-color-secondary-container);
+  }
+
+  .group-row.drop-hover {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+    box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
+  }
+
+  .group-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    padding: 0 6px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85rem;
+    text-align: left;
+  }
+
+  .group-main :global(.icon) {
+    font-size: 20px;
+    padding: 3px 12px;
+    border-radius: 999px;
+  }
+
+  .group-row.active .group-main {
+    font-weight: 500;
+  }
+
+  .group-name {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .group-count {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
+  .group-row.active .group-count {
+    color: inherit;
+    opacity: 0.75;
+  }
+
+  .group-actions {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    padding-right: 4px;
+  }
+
+  .group-row.active .group-actions {
+    display: flex;
+  }
+
+  .group-actions .icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  .group-actions :global(.icon) {
+    font-size: 16px;
+  }
+
+  .group-row.editing {
+    gap: 8px;
+    min-height: 38px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    padding-right: 8px;
+  }
+
+  .group-row.editing :global(.icon) {
+    font-size: 20px;
+    margin-left: 6px;
+  }
+
+  .group-edit-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: var(--md-sys-shape-corner-extra-small);
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+    font-size: 13px;
+  }
+
+  .group-edit-input:focus {
+    border: 2px solid var(--md-sys-color-primary);
+    outline: none;
+  }
+
+  .new-group {
+    margin-top: 4px;
+    border: 1px dashed var(--md-sys-color-outline-variant);
+    border-radius: 16px;
   }
 
   .rail-spacer {
@@ -455,9 +844,9 @@
   }
 
   .rail-note-label {
-    color: var(--on-surface-variant);
-    font-family: var(--font-mono);
-    font-size: 0.58rem;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 10px;
+    font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
@@ -475,24 +864,23 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    min-height: 36px;
+    min-height: 40px;
     margin-bottom: 4px;
-    border: 1px solid var(--outline);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: 999px;
     background: transparent;
-    color: var(--primary);
-    font-size: 0.78rem;
-    font-weight: 600;
+    color: var(--md-sys-color-primary);
+    font-size: 13px;
+    font-weight: 500;
     transition: background var(--duration) var(--ease);
   }
 
   .rail-lock:hover {
-    background: color-mix(in srgb, var(--primary) 8%, transparent);
+    background: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent);
   }
 
   .rail-lock :global(.icon) {
-    width: 15px;
-    height: 15px;
+    font-size: 18px;
   }
 
   .list-col {
@@ -500,72 +888,41 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border-right: 1px solid var(--outline-variant);
-    background: var(--surface);
+    padding: 16px;
+    border-right: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container-lowest);
+    --field-label-bg: var(--md-sys-color-surface-container-lowest);
   }
 
   .list-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 16px 16px 6px;
+    margin-bottom: 12px;
   }
 
   .list-title {
     margin: 0;
-    font-size: 1.1rem;
-    font-weight: 600;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 1.2;
   }
 
   .list-count {
-    margin: 4px 0 0;
-    color: var(--on-surface-variant);
-    font-size: 0.72rem;
+    margin: 2px 0 0;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 11px;
   }
 
   .search-field {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 36px;
-    margin: 6px 16px 10px;
-    padding: 0 10px;
-    border: 1px solid var(--outline-variant);
-    border-radius: var(--radius-sm);
-    background: var(--surface-container-lowest);
-    color: var(--on-surface-variant);
-    transition:
-      border-color var(--duration) var(--ease),
-      box-shadow var(--duration) var(--ease);
-  }
-
-  .search-field:focus-within {
-    border-color: var(--primary);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
-  }
-
-  .search-field :global(.icon) {
-    width: 15px;
-    height: 15px;
+    margin-bottom: 12px;
   }
 
   .search-field input {
-    width: 100%;
-    min-width: 0;
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    outline: 0;
-    background: transparent;
-    font-size: 0.85rem;
+    padding-right: 48px;
   }
 
-  .search-field input:focus {
-    border-color: transparent;
-    box-shadow: none;
+  .app-fab {
+    align-self: flex-end;
+    flex: 0 0 auto;
+    margin-top: 12px;
   }
 
   .list-col :global(nav) {
@@ -593,18 +950,18 @@
     margin: 0;
   }
 
-  /* Barre de statut (mock .window-status) */
+  /* Barre de statut */
   .statusbar {
     display: flex;
     align-items: center;
     gap: 18px;
     min-height: 34px;
     padding: 0 16px;
-    border-top: 1px solid var(--outline-variant);
-    background: var(--surface-container-low);
-    color: var(--on-surface-variant);
-    font-family: var(--font-mono);
-    font-size: 0.65rem;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 11px;
+    font-weight: 500;
   }
 
   .statusbar span {
@@ -614,8 +971,7 @@
   }
 
   .statusbar :global(.icon) {
-    width: 12px;
-    height: 12px;
+    font-size: 16px;
   }
 
   .status-dot {
@@ -644,12 +1000,24 @@
     .rail-label,
     .rail-note,
     .rail-item span,
-    .rail-lock span {
+    .rail-lock span,
+    .group-name,
+    .group-count,
+    .group-actions {
       display: none;
     }
 
     .rail-item,
     .rail-lock {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .group-row {
+      padding-left: 4px;
+    }
+
+    .group-main {
       justify-content: center;
       padding: 0;
     }
