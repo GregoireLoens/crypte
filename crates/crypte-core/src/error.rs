@@ -1,6 +1,6 @@
 //! Erreurs de crypte-core.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 /// Résultat standard de crypte-core.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -19,11 +19,8 @@ pub enum Error {
     #[error("groupe introuvable : {0}")]
     GroupNotFound(String),
 
-    #[error("mot de passe maître requis")]
-    NoMasterPassword,
-
-    #[error("coffre non ouvert")]
-    VaultClosed,
+    #[error("options de génération invalides : {0}")]
+    InvalidPasswordOptions(String),
 }
 
 // La crate `keepass` n'a pas d'erreur unifiée : on convertit chaque type
@@ -47,6 +44,6 @@ impl_keepass_from!(
 );
 
 /// Chemin du coffre concerné par une erreur (utile pour les messages UI).
-pub fn context_path(err: &Error, path: &PathBuf) -> String {
+pub fn context_path(err: &Error, path: &Path) -> String {
     format!("{err} (fichier : {})", path.display())
 }

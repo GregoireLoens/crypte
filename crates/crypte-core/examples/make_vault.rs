@@ -9,7 +9,10 @@ use crypte_core::vault::{EntryDraft, Vault};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let path = args.get(1).cloned().unwrap_or_else(|| "test.kdbx".into());
-    let password = args.get(2).cloned().unwrap_or_else(|| "correct-horse-battery-staple".into());
+    let password = args
+        .get(2)
+        .cloned()
+        .unwrap_or_else(|| "correct-horse-battery-staple".into());
 
     let mut vault = Vault::create(&path, SecretString::new(password)).expect("création");
     vault
@@ -21,7 +24,6 @@ fn main() {
                 password: Some("gh-token-pw".into()),
                 url: Some("https://github.com".into()),
                 notes: Some("interop test".into()),
-                ..Default::default()
             },
         )
         .expect("add");

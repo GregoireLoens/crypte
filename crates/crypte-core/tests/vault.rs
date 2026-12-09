@@ -15,7 +15,6 @@ fn draft(title: &str) -> EntryDraft {
         password: Some("s3cr3t-!".to_string()),
         url: Some("https://example.com".to_string()),
         notes: Some("note de test".to_string()),
-        ..Default::default()
     }
 }
 
@@ -116,7 +115,5 @@ fn entry_not_found() {
         Err(crypte_core::Error::EntryNotFound(_))
     ));
     assert!(vault.delete_entry(missing).is_err());
-    assert!(vault
-        .update_entry(missing, draft("x"))
-        .is_err());
+    assert!(vault.update_entry(missing, draft("x")).is_err());
 }

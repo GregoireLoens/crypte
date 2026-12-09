@@ -135,7 +135,7 @@ impl Vault {
     /// Toutes les entrées du coffre, aplaties (ordre du disque).
     pub fn entries(&self) -> Vec<EntryInfo> {
         let mut out = Vec::new();
-        Self::collect(&self.db.root(), "", &mut out);
+        Self::collect(&self.db.root(), "", None, &mut out);
         out
     }
 
@@ -146,63 +146,57 @@ impl Vault {
             return self.entries();
         }
         let mut out = Vec::new();
-        Self::collect_search(&self.db.root(), "", &q, &mut out);
+        Self::collect(&self.db.root(), "", Some(&q), &mut out);
         out
     }
 
     /// Détails d'une entrée par UUID (mot de passe et notes inclus).
     pub fn entry(&self, uuid: Uuid) -> Result<EntryDetails> {
         let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
-        let group = self.db.group(gid).ok_or(Error::GroupNotFound(gid.to_string()))?;
+        let group = self
+            .db
+            .group(gid)
+            .ok_or(Error::GroupNotFound(gid.to_string()))?;
         let entry_ref = group.entry(eid).ok_or(Error::EntryNotFound(uuid))?;
         let info = Self::entry_info(&entry_ref, &self.group_path(group.id()));
-        let entry = &entry_ref;
         Ok(EntryDetails {
             info,
-            password: entry.get_password().map(str::to_string),
-            notes: entry.get(fields::NOTES).map(str::to_string),
+            password: entry_ref.get_password().map(str::to_string),
+            notes: entry_ref.get(fields::NOTES).map(str::to_string),
         })
     }
 
-    fn collect(group: &keepass::db::GroupRef<'_>, prefix: &str, out: &mut Vec<EntryInfo>) {
-        let path = Self::join(prefix, &group.name);
-        for entry in group.entries() {
-            out.push(Self::entry_info(&entry, &path));
-        }
-        for sub in group.groups() {
-            Self::collect(&sub, &path, out);
-        }
-    }
-
-    fn collect_search(
+    /// Collecte les entrées aplaties ; `query = Some(q)` (déjà en minuscules)
+    /// ne garde que celles dont titre, utilisateur, URL ou notes contiennent `q`.
+    fn collect(
         group: &keepass::db::GroupRef<'_>,
         prefix: &str,
-        q: &str,
+        query: Option<&str>,
         out: &mut Vec<EntryInfo>,
     ) {
         let path = Self::join(prefix, &group.name);
         for entry in group.entries() {
-            let matches = [
-                entry.get_title().unwrap_or(""),
-                entry.get_username().unwrap_or(""),
-                entry.get_url().unwrap_or(""),
-                entry.get(fields::NOTES).unwrap_or(""),
-            ]
-            .iter()
-            .any(|v| v.to_lowercase().contains(q));
+            let matches = match query {
+                None => true,
+                Some(q) => [
+                    entry.get_title().unwrap_or(""),
+                    entry.get_username().unwrap_or(""),
+                    entry.get_url().unwrap_or(""),
+                    entry.get(fields::NOTES).unwrap_or(""),
+                ]
+                .iter()
+                .any(|v| v.to_lowercase().contains(q)),
+            };
             if matches {
                 out.push(Self::entry_info(&entry, &path));
             }
         }
         for sub in group.groups() {
-            Self::collect_search(&sub, &path, q, out);
+            Self::collect(&sub, &path, query, out);
         }
     }
 
-    fn entry_info(
-        entry: &keepass::db::EntryRef<'_>,
-        group_path: &str,
-    ) -> EntryInfo {
+    fn entry_info(entry: &keepass::db::EntryRef<'_>, group_path: &str) -> EntryInfo {
         EntryInfo {
             uuid: entry.id().uuid(),
             title: entry.get_title().unwrap_or("").to_string(),
@@ -458,12 +452,18 @@ mod tests {
         let mut config = DatabaseConfig::default();
         config.kdf_config = KdfConfig::Aes { rounds: 6_000 };
         harden_kdf(&mut config);
-        assert!(matches!(config.kdf_config, KdfConfig::Aes { rounds: 600_000 }));
+        assert!(matches!(
+            config.kdf_config,
+            KdfConfig::Aes { rounds: 600_000 }
+        ));
 
         // Déjà au-dessus du seuil → intact.
         config.kdf_config = KdfConfig::Aes { rounds: 800_000 };
         harden_kdf(&mut config);
-        assert!(matches!(config.kdf_config, KdfConfig::Aes { rounds: 800_000 }));
+        assert!(matches!(
+            config.kdf_config,
+            KdfConfig::Aes { rounds: 800_000 }
+        ));
     }
 
     #[test]
@@ -496,8 +496,8 @@ mod tests {
         }
         let (before_i, before_m) = {
             let mut file = File::open(&path).unwrap();
-            let db = Database::open(&mut file, DatabaseKey::new().with_password("master-pw"))
-                .unwrap();
+            let db =
+                Database::open(&mut file, DatabaseKey::new().with_password("master-pw")).unwrap();
             argon2_params(&db.config)
         };
         assert_eq!((before_i, before_m), (50, 1024 * 1024));

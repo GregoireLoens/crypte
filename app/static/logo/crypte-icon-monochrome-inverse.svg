@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+<defs><mask id="doorcut" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+  <rect width="64" height="64" fill="#fff"/>
+  <path d="M18 50V30a14 14 0 0 1 28 0v20Z" fill="#000"/>
+</mask></defs>
+<rect width="64" height="64" rx="15" fill="#F3F3ED" mask="url(#doorcut)"/>
+</svg>

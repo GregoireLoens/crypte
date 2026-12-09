@@ -66,7 +66,7 @@ Alternatives envisagées :
 | `keepass-ng` (ssrlive) | ❌ **DISQUALIFIÉ** — bug de corruption | Round-trip 14/14 en lecture, mais l'enregistrement corrompt les mots de passe de toutes les entrées (même non modifiées, historique compris). Reproduit avec un test no-op (`examples/ng-noop.rs`). |
 | `kdbx-rs` (tonyfinn) | ❌ Non testé — **dormant (2024)** | Parsing + création — à éviter. |
 
-**Méthode du spike** (`spike-kdbx/`) : fixture KDBX 4 générée avec pykeepass (groupes imbriqués, champs custom protégés/non protégés, pièce jointe, historique 2 versions), modifications Rust (nouvelle entrée, changement mot de passe + note), re-vérification complète avec pykeepass.
+**Méthode du spike** (`spike-kdbx/`, supprimé du repo le 2026-12-09 — code conservé dans l'historique git, commit `1891118`) : fixture KDBX 4 générée avec pykeepass (groupes imbriqués, champs custom protégés/non protégés, pièce jointe, historique 2 versions), modifications Rust (nouvelle entrée, changement mot de passe + note), re-vérification complète avec pykeepass.
 
 **Contraintes à connaître avec `keepass`** :
 - N'écrit que du **KDBX 4.1** → `db.upgrade()?` avant `save()`. Acceptable : 4.1 = dernière version (KeePass 2.40+, KeePassXC ≥ 2.7 lisent 4.1) et KDF plus solide. La lecture 3.1/4.0 reste possible pour l'import.

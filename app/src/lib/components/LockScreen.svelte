@@ -1,7 +1,8 @@
 <script lang="ts">
   import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
-  import { toggleTheme } from "$lib/theme";
+  import Icon from "./Icon.svelte";
+  import SchemeSelect from "./SchemeSelect.svelte";
 
   let { onUnlocked }: { onUnlocked: () => void } = $props();
 
@@ -65,27 +66,52 @@
   }
 </script>
 
-<main class="lock">
-  <button class="ghost theme-toggle" onclick={toggleTheme} title="Thème">◐</button>
+<main class="lock grid-bg">
+  <div class="scheme-slot">
+    <SchemeSelect />
+  </div>
 
   {#if mode === "choose"}
     <div class="panel card">
-      <h1>🔐 Crypte</h1>
-      <p class="muted">Gestionnaire de mots de passe local, compatible KeePass.</p>
+      <img
+        class="mark mark-light"
+        src="/logo/crypte-icon.svg"
+        alt=""
+        aria-hidden="true"
+        width="56"
+        height="56"
+      />
+      <img
+        class="mark mark-dark"
+        src="/logo/crypte-icon-monochrome-inverse.svg"
+        alt=""
+        aria-hidden="true"
+        width="56"
+        height="56"
+      />
+      <h1>Crypte</h1>
+      <p class="muted tagline">Gestionnaire de mots de passe local, compatible KeePass.</p>
       <div class="actions">
-        <button class="primary" onclick={pickExisting}>Ouvrir un coffre…</button>
-        <button onclick={pickNew}>Créer un coffre…</button>
+        <button class="btn filled" onclick={pickExisting}>
+          <Icon name="unlock" />Ouvrir un coffre…
+        </button>
+        <button class="btn tonal" onclick={pickNew}>Créer un coffre…</button>
       </div>
     </div>
   {:else}
     <form class="panel card" onsubmit={submit}>
-      <h1>{mode === "create" ? "Nouveau coffre" : "Coffre verrouillé"}</h1>
-      <p class="muted filename" title={path}>{path}</p>
+      <h1 class="form-title">{mode === "create" ? "Nouveau coffre" : "Coffre verrouillé"}</h1>
+      <p class="muted mono filename" title={path}>{path}</p>
 
-      {#if error}<div class="error-banner">{error}</div>{/if}
+      {#if error}
+        <div class="error-banner">
+          <Icon name="alert" />
+          <span>{error}</span>
+        </div>
+      {/if}
 
       <div class="field">
-        <label for="pw">Mot de passe maître</label>
+        <label class="field-label" for="pw">Mot de passe maître</label>
         <!-- svelte-ignore a11y_autofocus -->
         <input
           id="pw"
@@ -98,7 +124,7 @@
 
       {#if mode === "create"}
         <div class="field">
-          <label for="pw2">Confirmation</label>
+          <label class="field-label" for="pw2">Confirmation</label>
           <input id="pw2" type="password" autocomplete="new-password" bind:value={confirm} />
         </div>
       {/if}
@@ -106,7 +132,7 @@
       <div class="actions">
         <button
           type="button"
-          class="ghost"
+          class="btn text"
           onclick={() => {
             mode = "choose";
             error = "";
@@ -116,7 +142,7 @@
         >
           ← Retour
         </button>
-        <button class="primary" type="submit" disabled={busy}>
+        <button class="btn filled" type="submit" disabled={busy}>
           {busy ? "…" : mode === "create" ? "Créer et ouvrir" : "Déverrouiller"}
         </button>
       </div>
@@ -130,39 +156,74 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    position: relative;
+    padding: var(--space-6);
   }
 
-  .theme-toggle {
+  .scheme-slot {
     position: absolute;
     top: 1rem;
     right: 1rem;
-    font-size: 1.2rem;
   }
 
   .card {
-    width: min(420px, 92vw);
-    padding: 2rem;
+    width: min(440px, 92vw);
+    padding: var(--space-8) var(--space-6);
     text-align: center;
-    box-shadow: var(--shadow);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-3);
+  }
+
+  .mark {
+    width: 56px;
+    height: 56px;
+    margin-bottom: var(--space-4);
+  }
+
+  .mark-dark {
+    display: none;
+  }
+
+  :global([data-mode="dark"]) .mark-light {
+    display: none;
+  }
+
+  :global([data-mode="dark"]) .mark-dark {
+    display: inline-block;
   }
 
   h1 {
-    margin: 0 0 0.5rem;
-    font-size: 1.5rem;
+    margin: 0 0 var(--space-2);
+    font-family: var(--font-display);
+    font-size: 2.1rem;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+
+  .form-title {
+    font-size: 1.6rem;
+  }
+
+  .tagline {
+    margin: 0 0 var(--space-6);
+    font-size: 0.9rem;
   }
 
   .filename {
-    font-size: 0.85rem;
+    font-size: 0.78rem;
     word-break: break-all;
-    margin-bottom: 1.2rem;
+    margin: 0 0 var(--space-5);
+  }
+
+  .error-banner {
+    margin-bottom: var(--space-4);
+    text-align: left;
   }
 
   .actions {
     display: flex;
-    gap: 0.6rem;
+    gap: var(--space-3);
     justify-content: center;
-    margin-top: 1.2rem;
+    margin-top: var(--space-5);
   }
 
   .field {

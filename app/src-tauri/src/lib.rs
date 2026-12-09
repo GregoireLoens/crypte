@@ -3,6 +3,7 @@
 //! État : un seul coffre ouvert à la fois, dans un `Mutex<Option<Vault>>`.
 //! `vault_lock` drop le coffre → le mot de passe maître est zéroïsé.
 
+use std::path::Path;
 use std::sync::Mutex;
 
 use secrecy::{ExposeSecret, SecretString};
@@ -50,9 +51,13 @@ fn parse_uuid(s: &str) -> CmdResult<Uuid> {
 
 /// Crée un coffre neuf et l'ouvre.
 #[tauri::command]
-fn vault_create(state: State<'_, AppState>, path: String, password: String) -> CmdResult<VaultStatus> {
+fn vault_create(
+    state: State<'_, AppState>,
+    path: String,
+    password: String,
+) -> CmdResult<VaultStatus> {
     let vault = Vault::create(&path, SecretString::new(password))
-        .map_err(|e| crypte_core::error::context_path(&e, &path.into()))?;
+        .map_err(|e| crypte_core::error::context_path(&e, Path::new(&path)))?;
     let status = VaultStatus {
         path: vault.path().display().to_string(),
         dirty: vault.is_dirty(),
@@ -63,9 +68,13 @@ fn vault_create(state: State<'_, AppState>, path: String, password: String) -> C
 
 /// Ouvre un coffre `.kdbx` existant.
 #[tauri::command]
-fn vault_open(state: State<'_, AppState>, path: String, password: String) -> CmdResult<VaultStatus> {
+fn vault_open(
+    state: State<'_, AppState>,
+    path: String,
+    password: String,
+) -> CmdResult<VaultStatus> {
     let vault = Vault::open(&path, SecretString::new(password))
-        .map_err(|e| crypte_core::error::context_path(&e, &path.into()))?;
+        .map_err(|e| crypte_core::error::context_path(&e, Path::new(&path)))?;
     let status = VaultStatus {
         path: vault.path().display().to_string(),
         dirty: vault.is_dirty(),
@@ -122,11 +131,7 @@ fn entry_get(state: State<'_, AppState>, uuid: String) -> CmdResult<EntryDetails
 }
 
 #[tauri::command]
-fn entry_add(
-    state: State<'_, AppState>,
-    group: String,
-    draft: EntryDraft,
-) -> CmdResult<String> {
+fn entry_add(state: State<'_, AppState>, group: String, draft: EntryDraft) -> CmdResult<String> {
     with_vault(state, |vault| {
         let uuid = vault.add_entry(&group, draft).map_err(to_string)?;
         Ok(uuid.to_string())
@@ -136,7 +141,9 @@ fn entry_add(
 #[tauri::command]
 fn entry_update(state: State<'_, AppState>, uuid: String, draft: EntryDraft) -> CmdResult<()> {
     let uuid = parse_uuid(&uuid)?;
-    with_vault(state, |vault| vault.update_entry(uuid, draft).map_err(to_string))
+    with_vault(state, |vault| {
+        vault.update_entry(uuid, draft).map_err(to_string)
+    })
 }
 
 #[tauri::command]
@@ -151,7 +158,7 @@ fn entry_delete(state: State<'_, AppState>, uuid: String) -> CmdResult<()> {
 /// au presse-papiers (auto-effacement géré côté frontend).
 #[tauri::command]
 fn generate(options: PasswordOptions) -> CmdResult<String> {
-    let pw = generate_password(&options);
+    let pw = generate_password(&options).map_err(to_string)?;
     Ok(pw.expose_secret().to_string())
 }
 
@@ -160,7 +167,6 @@ fn generate(options: PasswordOptions) -> CmdResult<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())

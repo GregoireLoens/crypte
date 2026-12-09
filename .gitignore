@@ -18,8 +18,12 @@ rustc-ice-*.txt
 
 # Node / frontend
 node_modules
-dist
+build
+.svelte-kit
 *.local
+
+# Artefacts copiés par `make build`
+/dist/
 
 # Venv python (fixtures du spike)
 .venv
