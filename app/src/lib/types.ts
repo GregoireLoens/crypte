@@ -33,6 +33,8 @@ export interface GroupInfo {
 export interface VaultStatus {
   path: string;
   dirty: boolean;
+  /** Fichier clé utilisé pour ce coffre (`null` si mot de passe seul). */
+  keyfile: string | null;
 }
 
 export interface PasswordOptions {

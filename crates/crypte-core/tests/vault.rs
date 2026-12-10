@@ -5,7 +5,7 @@ use secrecy::SecretString;
 use crypte_core::vault::{EntryDraft, Vault};
 
 fn pw(s: &str) -> SecretString {
-    SecretString::new(s.to_string())
+    SecretString::from(s.to_string())
 }
 
 fn draft(title: &str) -> EntryDraft {

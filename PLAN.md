@@ -70,7 +70,8 @@ Alternatives envisagées :
 
 **Contraintes à connaître avec `keepass`** :
 - N'écrit que du **KDBX 4.1** → `db.upgrade()?` avant `save()`. Acceptable : 4.1 = dernière version (KeePass 2.40+, KeePassXC ≥ 2.7 lisent 4.1) et KDF plus solide. La lecture 3.1/4.0 reste possible pour l'import.
-- `open`/`save` prennent le `DatabaseKey` **by value** → construire deux clés (détail d'API, pas un problème).
+- `open`/`save` prennent le `DatabaseKey` **by value** → la clé maîtresse doit être réutilisable : `Credentials` (mot de passe `SecretString` + `KeyFile` zéroïsé) est conservé dans `Vault` et reconverti en `DatabaseKey` à chaque appel.
+- Fichier clé : `DatabaseKey::with_keyfile(&mut dyn Read)` accepte n'importe quel fichier (XML v1/v2, binaire 32 octets, hex 64 octets, sinon SHA-256 du contenu) → Crypte mémorise les octets bruts, génère des `.key` 32 octets aléatoires et ne persiste que le *chemin* du fichier clé.
 - Les mots de passe en clair ne doivent jamais transiter par des logs → hygiène `zeroize`/`secrecy` côté Crypte (déjà validé dans le spike).
 
 ### Crypto (déléguée à la crate, spec KDBX)
@@ -83,7 +84,7 @@ Alternatives envisagées :
 > Choix acté : **sync intégrée hors périmètre** (local uniquement). Le `.kdbx` natif rend la sync manuelle triviale (Syncthing, Dropbox, git…).
 
 ### MVP — « utilisable seul au quotidien »
-- [ ] Création d'un nouveau `.kdbx` / ouverture d'un `.kdbx` existant + déverrouillage (mot de passe maître)
+- [ ] Création d'un nouveau `.kdbx` / ouverture d'un `.kdbx` existant + déverrouillage (mot de passe maître, fichier clé, ou les deux)
 - [ ] CRUD entrées (titre, login, mot de passe, URL, notes, champs custom) + dossiers
 - [ ] Générateur de mots de passe (longueur, jeu de caractères, mode passphrase)
 - [ ] Indicateur de force + estimation d'entropie

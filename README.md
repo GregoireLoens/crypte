@@ -3,7 +3,8 @@
 Gestionnaire de mots de passe **open source, local-first et zero-knowledge**, avec une UX moderne.
 
 - **Local-first** : ton coffre est un fichier `.kdbx` sur ta machine. Pas de compte, pas de serveur.
-- **Zero-knowledge** : le mot de passe maître ne quitte jamais l'appareil.
+- **Zero-knowledge** : le mot de passe maître (et le fichier clé) ne quittent jamais l'appareil.
+- **Déverrouillage flexible** : par mot de passe maître, par fichier clé, ou les deux (composition KeePass).
 - **Interop KeePass** : format `.kdbx` natif (KeePass 2, KeePassXC).
 - **Open source** : licence [Apache-2.0](LICENSE).
 

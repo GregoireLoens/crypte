@@ -14,7 +14,7 @@ fn main() {
         .cloned()
         .unwrap_or_else(|| "correct-horse-battery-staple".into());
 
-    let mut vault = Vault::create(&path, SecretString::new(password)).expect("création");
+    let mut vault = Vault::create(&path, SecretString::from(password)).expect("création");
     vault
         .add_entry(
             "Internet",

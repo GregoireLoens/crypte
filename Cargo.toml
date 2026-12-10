@@ -9,7 +9,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 keepass = { version = "0.18.7", features = ["save_kdbx4"] }
-secrecy = "0.8"
+secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 thiserror = "2"

@@ -20,7 +20,9 @@
 
 pub mod error;
 pub mod generator;
+pub mod keyfile;
 pub mod vault;
 
 pub use error::{Error, Result};
-pub use vault::{EntryDetails, EntryDraft, EntryInfo, GroupInfo, Vault};
+pub use keyfile::KeyFile;
+pub use vault::{Credentials, EntryDetails, EntryDraft, EntryInfo, GroupInfo, Vault};

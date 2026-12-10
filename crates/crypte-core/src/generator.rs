@@ -89,7 +89,7 @@ pub fn generate_password(options: &PasswordOptions) -> Result<SecretString> {
     }
 
     let s: String = out.iter().map(|&b| b as char).collect();
-    Ok(SecretString::new(s))
+    Ok(SecretString::from(s))
 }
 
 #[cfg(test)]

@@ -22,6 +22,77 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+use crate::keyfile::KeyFile;
+
+/// Clé maîtresse d'un coffre : mot de passe, fichier clé, ou les deux.
+///
+/// KeePass combine les facteurs présents ; un coffre protégé par fichier clé
+/// seul s'ouvre avec `Credentials::default().with_keyfile(..)` (mot de passe
+/// vide, qui n'entre pas dans la composition de la clé).
+#[derive(Debug, Clone, Default)]
+pub struct Credentials {
+    password: Option<SecretString>,
+    keyfile: Option<KeyFile>,
+}
+
+impl Credentials {
+    /// Référence un mot de passe maître non vide.
+    pub fn with_password(mut self, password: SecretString) -> Self {
+        if !password.expose_secret().is_empty() {
+            self.password = Some(password);
+        }
+        self
+    }
+
+    /// Ajoute un fichier clé (combiné au mot de passe s'il y en a un).
+    pub fn with_keyfile(mut self, keyfile: KeyFile) -> Self {
+        self.keyfile = Some(keyfile);
+        self
+    }
+
+    /// Vrai si aucune clé n'est fournie (cas inutilisable).
+    pub fn is_empty(&self) -> bool {
+        self.password.is_none() && self.keyfile.is_none()
+    }
+
+    pub fn has_password(&self) -> bool {
+        self.password.is_some()
+    }
+
+    pub fn keyfile(&self) -> Option<&KeyFile> {
+        self.keyfile.as_ref()
+    }
+
+    /// Fichier clé sous forme de [`SecretString`] (copie), si présent.
+    pub fn keyfile_secret(&self) -> Option<SecretString> {
+        self.keyfile
+            .as_ref()
+            .map(|k| SecretString::from(String::from_utf8_lossy(k.as_bytes()).into_owned()))
+    }
+
+    /// Refuse des credentials vides avec un message exploitable par l'UI.
+    fn validate(&self) -> Result<()> {
+        if self.is_empty() {
+            return Err(Error::InvalidCredentials(
+                "mot de passe et/ou fichier clé requis".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reconstruit la [`DatabaseKey`] (by value côté crate) à chaque usage.
+    fn to_database_key(&self) -> Result<DatabaseKey> {
+        self.validate()?;
+        let mut key = DatabaseKey::new();
+        if let Some(password) = &self.password {
+            key = key.with_password(password.expose_secret());
+        }
+        if let Some(keyfile) = &self.keyfile {
+            key = key.with_keyfile(&mut keyfile.as_bytes())?;
+        }
+        Ok(key)
+    }
+}
 
 /// Une entrée du coffre, telle qu'exposée à l'UI (sans le mot de passe).
 #[derive(Debug, Clone, Serialize)]
@@ -73,33 +144,46 @@ pub struct EntryDraft {
 pub struct Vault {
     db: Database,
     path: PathBuf,
-    master: SecretString,
+    /// Clé maîtresse (mot de passe et/ou fichier clé) conservée car la crate
+    /// prend la `DatabaseKey` *by value* : il faut la reconstruire à chaque
+    /// sauvegarde.
+    credentials: Credentials,
     dirty: bool,
 }
 
 impl Vault {
-    /// Ouvre un coffre `.kdbx` existant.
+    /// Ouvre un coffre `.kdbx` existant avec un mot de passe maître seul.
     pub fn open(path: impl AsRef<Path>, password: SecretString) -> Result<Self> {
+        Self::open_with(path, Credentials::default().with_password(password))
+    }
+
+    /// Ouvre un coffre `.kdbx` existant avec mot de passe et/ou fichier clé.
+    pub fn open_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let key = credentials.to_database_key()?;
         let mut file = File::open(&path)?;
-        let db = Database::open(
-            &mut file,
-            DatabaseKey::new().with_password(password.expose_secret()),
-        )?;
+        let db = Database::open(&mut file, key)?;
         Ok(Self {
             db,
             path,
-            master: password,
+            credentials,
             dirty: false,
         })
     }
 
-    /// Crée un coffre neuf (KDBX 4.1, Argon2 renforcé) et l'écrit sur disque.
+    /// Crée un coffre neuf (KDBX 4.1, Argon2 renforcé) et l'écrit sur disque,
+    /// protégé par un mot de passe maître.
     pub fn create(path: impl AsRef<Path>, password: SecretString) -> Result<Self> {
+        Self::create_with(path, Credentials::default().with_password(password))
+    }
+
+    /// Crée un coffre neuf protégé par mot de passe et/ou fichier clé.
+    pub fn create_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Self> {
+        credentials.validate()?;
         let mut vault = Self {
             db: Database::new(),
             path: path.as_ref().to_path_buf(),
-            master: password,
+            credentials,
             dirty: true,
         };
         vault.save()?;
@@ -114,6 +198,11 @@ impl Vault {
         self.dirty
     }
 
+    /// Chemin du fichier clé utilisé pour ce coffre, s'il y en a un.
+    pub fn keyfile_path(&self) -> Option<String> {
+        self.credentials.keyfile()?.name().map(str::to_string)
+    }
+
     /// Sauvegarde atomique : écrit dans un temporaire puis `rename`.
     ///
     /// La crate `keepass` n'écrit que du KDBX 4.1 → `upgrade()` d'abord.
@@ -122,14 +211,14 @@ impl Vault {
     /// sont donc corrigés à la première réécriture.
     pub fn save(&mut self) -> Result<()> {
         harden_kdf(&mut self.db.config);
+        // La clé est reconstruite *avant* d'écrire quoi que ce soit : un
+        // fichier clé devenu illisible ne doit pas laisser un `.tmp` orphelin.
+        let key = self.credentials.to_database_key()?;
         let tmp = self.tmp_path();
         {
             let mut file = File::create(&tmp)?;
             self.db.upgrade()?;
-            self.db.save(
-                &mut file,
-                DatabaseKey::new().with_password(self.master.expose_secret()),
-            )?;
+            self.db.save(&mut file, key)?;
             file.flush()?;
             file.sync_all()?;
         }
@@ -635,8 +724,8 @@ mod tests {
 
         // Création, puis réouverture depuis le disque : les paramètres
         // renforcés doivent avoir été écrits dans l'en-tête.
-        Vault::create(&path, SecretString::new("master-pw".to_string())).unwrap();
-        let vault = Vault::open(&path, SecretString::new("master-pw".to_string())).unwrap();
+        Vault::create(&path, SecretString::from("master-pw".to_string())).unwrap();
+        let vault = Vault::open(&path, SecretString::from("master-pw".to_string())).unwrap();
         let (iterations, memory) = argon2_params(&vault.db.config);
         assert_eq!(iterations, 3);
         assert_eq!(memory, 64 * 1024 * 1024);
@@ -646,7 +735,7 @@ mod tests {
     fn save_upgrades_a_legacy_weak_vault() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.kdbx");
-        let password = SecretString::new("master-pw".to_string());
+        let password = SecretString::from("master-pw".to_string());
 
         // Coffre « legacy » : écrit directement avec la crate, donc avec le
         // KDF faible par défaut (50 itérations × 1 MiB).

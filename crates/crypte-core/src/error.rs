@@ -24,6 +24,12 @@ pub enum Error {
 
     #[error("options de génération invalides : {0}")]
     InvalidPasswordOptions(String),
+
+    #[error("credentials invalides : {0}")]
+    InvalidCredentials(String),
+
+    #[error("fichier clé : {0}")]
+    KeyFile(String),
 }
 
 // La crate `keepass` n'a pas d'erreur unifiée : on convertit chaque type

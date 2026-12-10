@@ -579,7 +579,7 @@ name = "crypte-app"
 version = "0.3.0"
 dependencies = [
  "crypte-core",
- "secrecy 0.8.0",
+ "secrecy",
  "serde",
  "tauri",
  "tauri-build",
@@ -594,7 +594,7 @@ version = "0.3.0"
 dependencies = [
  "keepass",
  "rand",
- "secrecy 0.8.0",
+ "secrecy",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -1991,7 +1991,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rust-argon2",
  "salsa20",
- "secrecy 0.10.3",
+ "secrecy",
  "serde",
  "sha2",
  "thiserror 2.0.21",
@@ -3066,15 +3066,6 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
-name = "secrecy"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bd1c54ea06cfd2f6b63219704de0b9b4f72dcc2b8fdef820be6cd799780e91e"
-dependencies = [
- "zeroize",
-]
 
 [[package]]
 name = "secrecy"

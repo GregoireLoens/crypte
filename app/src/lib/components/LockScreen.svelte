@@ -17,9 +17,17 @@
   let lastVault = $state<string | null>(null);
   let password = $state("");
   let confirm = $state("");
+  // Fichier clé facultatif (`""` = aucun), combiné au mot de passe s'il y en a un.
+  let keyfile = $state("");
   let error = $state("");
   let busy = $state(false);
   let pwInput = $state<HTMLInputElement | null>(null);
+
+  const keyfileName = $derived(
+    keyfile ? (keyfile.split(/[\\/]/).pop() ?? keyfile) : "",
+  );
+  // Seul un fichier clé permet d'ouvrir/créer sans mot de passe.
+  const passwordRequired = $derived(keyfile.trim() === "");
 
   // Focus fiable du champ mot de passe dès que le formulaire apparaît,
   // y compris quand le mode passe à « open » depuis onMount.
@@ -48,6 +56,14 @@
       lastVault = last;
       path = last;
       mode = "open";
+    }
+    // Fichier clé utilisé au dernier déverrouillage : présélectionné pour que
+    // la simple saisie du mot de passe (ou Entrée) suffise à rouvrir.
+    try {
+      const savedKeyfile = await api.lastKeyfilePath();
+      if (savedKeyfile) keyfile = savedKeyfile;
+    } catch {
+      /* présélection best effort */
     }
   });
 
@@ -92,14 +108,70 @@
     if (target) {
       path = target;
       mode = "create";
+      error = "";
+    }
+  }
+
+  // -- Fichier clé ----------------------------------------------------------
+  // Le coffre peut être protégé par mot de passe, par fichier clé, ou par les
+  // deux (composition KeePass). Le mot de passe devient alors facultatif.
+
+  /** Choisit un fichier clé existant et vérifie qu'il est lisible. */
+  async function pickKeyFile() {
+    // Le dialogue ne propose « Tous les fichiers » qu'en mode filtre unique :
+    // on liste les extensions KeePass usuelles, tout reste sélectionnable.
+    const selected = await openDialog({
+      title: "Choisir un fichier clé",
+      filters: [
+        {
+          name: "Fichiers clés KeePass",
+          extensions: ["key", "keyx", "txt", "bin"],
+        },
+      ],
+      multiple: false,
+      ...(keyfile ? { defaultPath: keyfile } : {}),
+    });
+    if (typeof selected === "string") {
+      await setKeyFile(selected);
+    }
+  }
+
+  async function setKeyFile(selected: string) {
+    try {
+      await api.keyfileCheck(selected);
+      keyfile = selected;
+      error = "";
+    } catch (e) {
+      error = `Fichier clé illisible : ${e}`;
+      keyfile = "";
+    }
+  }
+
+  /** Crée un fichier clé aléatoire puis le sélectionne pour ce coffre. */
+  async function createKeyFile() {
+    const target = await save({
+      title: "Créer un fichier clé",
+      // Le coffre s'appelle `coffre.kdbx` → fichier clé `coffre.key`.
+      defaultPath: path ? `${path.replace(/\.kdbx$/i, "")}.key` : "coffre.key",
+      filters: [{ name: "Fichier clé KeePass", extensions: ["key"] }],
+    });
+    if (!target) return;
+    try {
+      await api.keyfileGenerate(target);
+      await setKeyFile(target);
+      error = "";
+    } catch (e) {
+      error = String(e);
     }
   }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     error = "";
-    if (!password) {
-      error = "Le mot de passe maître est requis.";
+    const usesKeyfile = keyfile.trim() !== "";
+    // Les deux facteurs sont facultatifs individuellement, mais il en faut un.
+    if (!password && !usesKeyfile) {
+      error = "Mot de passe maître ou fichier clé requis.";
       return;
     }
     if (mode === "create" && password !== confirm) {
@@ -108,10 +180,11 @@
     }
     busy = true;
     try {
+      const selectedKeyfile = usesKeyfile ? keyfile : null;
       if (mode === "create") {
-        await api.vaultCreate(path, password);
+        await api.vaultCreate(path, password, selectedKeyfile);
       } else {
-        await api.vaultOpen(path, password);
+        await api.vaultOpen(path, password, selectedKeyfile);
       }
       // Mémoriser le chemin du dernier coffre (uniquement le chemin, pas le mot de passe).
       localStorage.setItem(LAST_VAULT_KEY, path);
@@ -185,8 +258,40 @@
           bind:value={password}
           bind:this={pwInput}
         />
-        <label for="pw">Mot de passe maître</label>
+        <label for="pw"
+          >Mot de passe maître{keyfile ? " (facultatif)" : ""}</label
+        >
       </div>
+
+      <!-- Fichier clé : facteur facultatif, combinable avec le mot de passe
+           (un coffre protégé par fichier clé seul n'a pas de mot de passe). -->
+      <div class="keyfile-row">
+        <Icon name="key" />
+        {#if keyfile}
+          <span class="keyfile-name mono" title={keyfile}>{keyfileName}</span>
+          <button
+            type="button"
+            class="btn text compact"
+            onclick={() => (keyfile = "")}
+          >
+            Retirer
+          </button>
+        {:else}
+          <span class="keyfile-empty">Aucun fichier clé</span>
+          <button type="button" class="btn text compact" onclick={pickKeyFile}>
+            Choisir…
+          </button>
+        {/if}
+      </div>
+      {#if mode === "create"}
+        <button
+          type="button"
+          class="btn text compact keyfile-generate"
+          onclick={createKeyFile}
+        >
+          Générer un fichier clé…
+        </button>
+      {/if}
 
       {#if mode === "create"}
         <div class="md-field md-field--outlined">
@@ -198,7 +303,13 @@
             aria-label="Confirmation"
             bind:value={confirm}
           />
-          <label for="pw2">Confirmation</label>
+          <label for="pw2"
+            >Confirmation{password
+              ? ""
+              : keyfile
+                ? " (facultatif)"
+                : ""}</label
+          >
         </div>
       {/if}
 
@@ -211,6 +322,7 @@
             error = "";
             password = "";
             confirm = "";
+            keyfile = "";
           }}
         >
           ← Retour
@@ -321,6 +433,45 @@
   .card .md-field {
     margin-bottom: 14px;
     text-align: left;
+  }
+
+  /* -- Fichier clé ---------------------------------------------------------- */
+
+  .keyfile-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    margin: 0 0 4px;
+    padding: 0 2px 0 4px;
+    border-radius: var(--md-sys-shape-corner-small);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 13px;
+  }
+
+  .keyfile-row :global(.icon) {
+    font-size: 18px;
+    color: var(--md-sys-color-primary);
+  }
+
+  .keyfile-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .keyfile-empty {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+
+  .keyfile-generate {
+    align-self: flex-start;
+    margin: -4px 0 10px -12px; /* aligne le bouton texte sur le bord du champ */
   }
 
   .actions {

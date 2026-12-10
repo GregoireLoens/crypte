@@ -13,11 +13,30 @@ import type {
 /** Chemin du dernier coffre ouvert (persisté côté backend), ou `null`. */
 export const lastVaultPath = () => invoke<string | null>("last_vault_path");
 
-export const vaultCreate = (path: string, password: string) =>
-  invoke<VaultStatus>("vault_create", { path, password });
+/** Chemin du fichier clé du dernier coffre (ou `null`). */
+export const lastKeyfilePath = () =>
+  invoke<string | null>("last_keyfile_path");
 
-export const vaultOpen = (path: string, password: string) =>
-  invoke<VaultStatus>("vault_open", { path, password });
+/** Vérifie qu'un fichier clé est lisible (rejette sinon). */
+export const keyfileCheck = (path: string) =>
+  invoke<void>("keyfile_check", { path });
+
+/** Génère un fichier clé aléatoire (32 octets, format KeePass). */
+export const keyfileGenerate = (path: string) =>
+  invoke<void>("keyfile_generate", { path });
+
+/** `keyfile` : `null`/absent = coffre protégé par mot de passe seul. */
+export const vaultCreate = (
+  path: string,
+  password: string,
+  keyfile: string | null = null,
+) => invoke<VaultStatus>("vault_create", { path, password, keyfile });
+
+export const vaultOpen = (
+  path: string,
+  password: string,
+  keyfile: string | null = null,
+) => invoke<VaultStatus>("vault_open", { path, password, keyfile });
 
 export const vaultLock = () => invoke<void>("vault_lock");
 
