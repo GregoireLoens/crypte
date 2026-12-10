@@ -3,12 +3,12 @@
 //! État : un seul coffre ouvert à la fois, dans un `Mutex<Option<Vault>>`.
 //! `vault_lock` drop le coffre → le mot de passe maître est zéroïsé.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 use crypte_core::generator::{generate_password, PasswordOptions};
@@ -47,11 +47,60 @@ fn parse_uuid(s: &str) -> CmdResult<Uuid> {
     Uuid::parse_str(s).map_err(|e| format!("uuid invalide : {e}"))
 }
 
+// -- Dernier coffre ouvert -------------------------------------------------
+//
+// Le chemin du dernier coffre est persisté dans un fichier du dossier de
+// configuration de l'app (`last-vault.txt`, jamais de mot de passe), lu au
+// lancement pour présélectionner ce coffre sur l'écran de verrouillage.
+// On passe par le backend plutôt que le `localStorage` du WebView : son
+// origine change entre dev (`localhost:1420`) et prod (`tauri://localhost`),
+// ce qui perdait la présélection d'un mode à l'autre.
+
+const LAST_VAULT_FILE: &str = "last-vault.txt";
+
+fn last_vault_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join(LAST_VAULT_FILE))
+}
+
+/// Lit le dernier coffre mémorisé, seulement s'il existe toujours sur disque.
+fn read_last_vault(file: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(file).ok()?;
+    let path = raw.trim();
+    (!path.is_empty() && Path::new(path).is_file()).then(|| path.to_string())
+}
+
+/// Mémorise le chemin du coffre qui vient d'être ouvert/créé (best effort :
+/// un échec d'écriture ne doit pas empêcher le déverrouillage).
+fn write_last_vault(file: &Path, vault_path: &str) {
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(file, vault_path);
+}
+
+/// Chemin du dernier coffre ouvert, à présélectionner au lancement.
+#[tauri::command]
+fn last_vault_path(app: AppHandle) -> CmdResult<Option<String>> {
+    let Some(file) = last_vault_file(&app) else {
+        return Ok(None);
+    };
+    let last = read_last_vault(&file);
+    if last.is_none() {
+        // Entrée absente/périmée (fichier déplacé ou supprimé) : on nettoie.
+        let _ = std::fs::remove_file(&file);
+    }
+    Ok(last)
+}
+
 // -- Coffre -----------------------------------------------------------------
 
 /// Crée un coffre neuf et l'ouvre.
 #[tauri::command]
 fn vault_create(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     password: String,
@@ -62,6 +111,9 @@ fn vault_create(
         path: vault.path().display().to_string(),
         dirty: vault.is_dirty(),
     };
+    if let Some(file) = last_vault_file(&app) {
+        write_last_vault(&file, &status.path);
+    }
     *state.vault.lock().map_err(to_string)? = Some(vault);
     Ok(status)
 }
@@ -69,6 +121,7 @@ fn vault_create(
 /// Ouvre un coffre `.kdbx` existant.
 #[tauri::command]
 fn vault_open(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     password: String,
@@ -79,6 +132,9 @@ fn vault_open(
         path: vault.path().display().to_string(),
         dirty: vault.is_dirty(),
     };
+    if let Some(file) = last_vault_file(&app) {
+        write_last_vault(&file, &status.path);
+    }
     *state.vault.lock().map_err(to_string)? = Some(vault);
     Ok(status)
 }
@@ -203,6 +259,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
+            last_vault_path,
             vault_create,
             vault_open,
             vault_lock,
@@ -223,4 +280,40 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("crypte-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn last_vault_round_trip() {
+        let dir = temp_dir("last-vault");
+        let vault = dir.join("coffre.kdbx");
+        std::fs::write(&vault, b"x").unwrap();
+        let file = dir.join(LAST_VAULT_FILE);
+
+        assert_eq!(read_last_vault(&file), None);
+        write_last_vault(&file, vault.to_str().unwrap());
+        assert_eq!(read_last_vault(&file), vault.to_str().map(str::to_string));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn last_vault_ignored_when_file_gone() {
+        let dir = temp_dir("last-vault-gone");
+        let file = dir.join(LAST_VAULT_FILE);
+        write_last_vault(&file, dir.join("absent.kdbx").to_str().unwrap());
+        assert_eq!(read_last_vault(&file), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

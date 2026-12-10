@@ -16,28 +16,41 @@
   let confirm = $state("");
   let error = $state("");
   let busy = $state(false);
+  let pwInput = $state<HTMLInputElement | null>(null);
+
+  // Focus fiable du champ mot de passe dès que le formulaire apparaît,
+  // y compris quand le mode passe à « open » depuis onMount.
+  $effect(() => {
+    if (mode !== "choose") {
+      pwInput?.focus();
+    }
+  });
+
+  const vaultFileName = $derived(path.split(/[\\/]/).pop() ?? path);
 
   // Au montage : si un dernier coffre est mémorisé, afficher directement
   // le formulaire « Coffre verrouillé » (comme KeePass), sans repasser
-  // par l'écran de choix.
-  onMount(() => {
-    const last = localStorage.getItem(LAST_VAULT_KEY);
+  // par l'écran de choix. Source de vérité : le backend (même fichier en
+  // dev et en prod) ; `localStorage` ne sert que de repli/migration, car
+  // son origine diffère entre les deux modes.
+  onMount(async () => {
+    let last: string | null = null;
+    try {
+      last = await api.lastVaultPath();
+    } catch {
+      last = null;
+    }
+    if (!last) last = localStorage.getItem(LAST_VAULT_KEY);
     if (last && last.trim() !== "") {
       path = last;
       mode = "open";
     }
   });
 
-  // Dossier parent d'un chemin (gère « / » et « \ » Windows), ou "" si absent.
-  function parentDir(p: string): string {
-    const sep = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-    return sep > 0 ? p.slice(0, sep) : "";
-  }
-
   async function pickExisting() {
-    // Ouvrir le dialogue sur le dossier du dernier coffre mémorisé, s'il existe.
-    const last = localStorage.getItem(LAST_VAULT_KEY);
-    const defaultPath = last ? parentDir(last) : "";
+    // Présélectionner le dernier coffre lui-même (le plugin dialogue le
+    // met en avant dans son dossier), pas seulement son dossier parent.
+    const defaultPath = path || localStorage.getItem(LAST_VAULT_KEY) || "";
     const selected = await openDialog({
       title: "Ouvrir un coffre",
       filters: [{ name: "Coffres KeePass", extensions: ["kdbx"] }],
@@ -122,7 +135,18 @@
   {:else}
     <form class="card" onsubmit={submit}>
       <h1 class="form-title">{mode === "create" ? "Nouveau coffre" : "Coffre verrouillé"}</h1>
-      <p class="muted mono filename" title={path}>{path}</p>
+      {#if mode === "open"}
+        <!-- Coffre précédemment ouvert, déjà présélectionné : on l'affiche
+             en évidence pour qu'il soit clair quel fichier va s'ouvrir. -->
+        <p class="prev-label">Coffre précédent</p>
+        <p class="mono vault-name" title={path}>{vaultFileName}</p>
+        <p class="muted mono filepath" title={path}>{path}</p>
+        <button type="button" class="btn text change-vault" onclick={pickExisting}>
+          Choisir un autre coffre…
+        </button>
+      {:else}
+        <p class="muted mono filename" title={path}>{path}</p>
+      {/if}
 
       {#if error}
         <div class="error-banner">
@@ -132,7 +156,6 @@
       {/if}
 
       <div class="md-field md-field--outlined">
-        <!-- svelte-ignore a11y_autofocus -->
         <input
           id="pw"
           type="password"
@@ -140,7 +163,7 @@
           autocomplete="current-password"
           aria-label="Mot de passe maître"
           bind:value={password}
-          autofocus
+          bind:this={pwInput}
         />
         <label for="pw">Mot de passe maître</label>
       </div>
@@ -237,6 +260,37 @@
     word-break: break-all;
     margin: 0 0 20px;
     text-align: left;
+  }
+
+  .prev-label {
+    margin: 0 0 2px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--md-sys-color-primary);
+    text-align: left;
+  }
+
+  .vault-name {
+    margin: 0 0 2px;
+    font-size: 17px;
+    font-weight: 600;
+    word-break: break-all;
+    text-align: left;
+  }
+
+  .filepath {
+    margin: 0 0 4px;
+    font-size: 11px;
+    word-break: break-all;
+    text-align: left;
+  }
+
+  .change-vault {
+    display: flex;
+    justify-content: flex-start;
+    margin: 0 0 14px -12px; /* compense le padding horizontal de .btn.text */
   }
 
   .error-banner {

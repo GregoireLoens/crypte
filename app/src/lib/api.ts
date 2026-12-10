@@ -10,6 +10,9 @@ import type {
   VaultStatus,
 } from "./types";
 
+/** Chemin du dernier coffre ouvert (persisté côté backend), ou `null`. */
+export const lastVaultPath = () => invoke<string | null>("last_vault_path");
+
 export const vaultCreate = (path: string, password: string) =>
   invoke<VaultStatus>("vault_create", { path, password });
 
