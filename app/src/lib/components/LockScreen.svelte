@@ -118,8 +118,9 @@
 
   /** Choisit un fichier clé existant et vérifie qu'il est lisible. */
   async function pickKeyFile() {
-    // Le dialogue ne propose « Tous les fichiers » qu'en mode filtre unique :
-    // on liste les extensions KeePass usuelles, tout reste sélectionnable.
+    // KeePass accepte *n'importe quel* fichier comme fichier clé : le filtre
+    // « Tous les fichiers » est donc indispensable (sinon un fichier clé
+    // exotique — image, PDF… — reste invisible dans le dialogue).
     const selected = await openDialog({
       title: "Choisir un fichier clé",
       filters: [
@@ -127,6 +128,7 @@
           name: "Fichiers clés KeePass",
           extensions: ["key", "keyx", "txt", "bin"],
         },
+        { name: "Tous les fichiers", extensions: ["*"] },
       ],
       multiple: false,
       ...(keyfile ? { defaultPath: keyfile } : {}),

@@ -28,15 +28,18 @@
 </g>
 
 </defs>
+<rect width="240" height="80" rx="20" fill="#C1E8DB"/>
+<g transform="translate(9.6 3.2) scale(.92)">
 <g transform="translate(-17.7143 -6.8571) scale(1.4285714286)">
-  <path d="M18 50V30a14 14 0 0 1 28 0v20Z" fill="#1F5A4A" mask="url(#keyhole)"/>
+  <path d="M18 50V30a14 14 0 0 1 28 0v20Z" fill="#005642" mask="url(#keyhole)"/>
 </g>
-<g fill="#0E1513" transform="translate(72 9) scale(0.7)">
+<g fill="#005642" transform="translate(72 9) scale(0.7)">
 <use xlink:href="#glyph-0-0" x="0" y="69.839844"/>
 <use xlink:href="#glyph-0-1" x="40" y="69.839844"/>
 <use xlink:href="#glyph-0-2" x="69" y="69.839844"/>
 <use xlink:href="#glyph-0-3" x="108" y="69.839844"/>
 <use xlink:href="#glyph-0-4" x="152" y="69.839844"/>
 <use xlink:href="#glyph-0-5" x="180" y="69.839844"/>
+</g>
 </g>
 </svg>

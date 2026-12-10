@@ -5,14 +5,16 @@ build:
 	./scripts/build-release.sh
 
 ## Installe Crypte depuis dist/ (build d'abord si dist/ est vide) — voir scripts/install.sh
+## --force : réinstaller même si la version installée est déjà la même (sinon
+## « make install » ne ferait rien après un rebuild sans changement de version).
 install:
 	@ls dist/*.AppImage >/dev/null 2>&1 || $(MAKE) build
-	./scripts/install.sh --from-build
+	./scripts/install.sh --from-build --force
 
 ## Met à jour depuis les sources : rebuild complet puis réinstallation
 update:
 	$(MAKE) build
-	./scripts/install.sh --from-build
+	./scripts/install.sh --from-build --force
 
 ## Désinstalle Crypte (binaire, menu, icône, config — les coffres .kdbx restent intacts)
 uninstall:

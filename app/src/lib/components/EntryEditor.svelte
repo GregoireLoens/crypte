@@ -136,10 +136,10 @@
             />
           </div>
           <div class="checks">
-            <label class="check"><input type="checkbox" bind:checked={options.lower} /> a-z</label>
-            <label class="check"><input type="checkbox" bind:checked={options.upper} /> A-Z</label>
-            <label class="check"><input type="checkbox" bind:checked={options.digits} /> 0-9</label>
-            <label class="check"><input type="checkbox" bind:checked={options.symbols} /> !@#</label>
+            <label class="md-check"><input type="checkbox" bind:checked={options.lower} /><span class="box"><Icon name="check" fill /></span>a-z</label>
+            <label class="md-check"><input type="checkbox" bind:checked={options.upper} /><span class="box"><Icon name="check" fill /></span>A-Z</label>
+            <label class="md-check"><input type="checkbox" bind:checked={options.digits} /><span class="box"><Icon name="check" fill /></span>0-9</label>
+            <label class="md-check"><input type="checkbox" bind:checked={options.symbols} /><span class="box"><Icon name="check" fill /></span>!@#</label>
           </div>
           <div>
             <button type="button" class="btn tonal compact" onclick={gen}>

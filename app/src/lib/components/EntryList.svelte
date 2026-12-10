@@ -68,7 +68,7 @@
     grid-template-columns: 38px minmax(0, 1fr) auto;
     gap: 10px;
     align-items: center;
-    padding: 8px 10px;
+    padding: 10px 10px;
     border: 0;
     border-radius: 999px;
     background: transparent;
@@ -169,7 +169,7 @@
 
   .app-item :global(.flag) {
     font-size: 16px;
-    color: var(--md-sys-color-tertiary);
+    color: var(--md-sys-color-on-surface-variant);
   }
 
   .empty-state {

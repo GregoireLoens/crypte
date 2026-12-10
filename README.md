@@ -1,6 +1,8 @@
-# Crypte
+<p align="center">
+  <img src="app/static/logo/crypte-horizontal.svg" alt="Crypte" width="260">
+</p>
 
-Gestionnaire de mots de passe **open source, local-first et zero-knowledge**, avec une UX moderne.
+<p align="center">Gestionnaire de mots de passe <strong>open source, local-first et zero-knowledge</strong>, avec une UX moderne.</p>
 
 - **Local-first** : ton coffre est un fichier `.kdbx` sur ta machine. Pas de compte, pas de serveur.
 - **Zero-knowledge** : le mot de passe maître (et le fichier clé) ne quittent jamais l'appareil.

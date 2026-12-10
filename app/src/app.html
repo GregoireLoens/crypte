@@ -13,10 +13,15 @@
       // Schéma initial avant peinture (même logique que lib/theme.ts).
       (() => {
         try {
-          const modes = { calcaire: "light", brume: "light", argile: "light", encre: "dark", basalte: "dark", nocturne: "dark" };
-          const legacy = { light: "calcaire", dark: "encre" };
+          const modes = { calcaire: "light", encre: "dark" };
+          // Schémas retirés lors de la refonte du 2026-12-10 + ancienne clé clair/sombre.
+          const legacy = {
+            light: "calcaire", dark: "encre",
+            brume: "calcaire", argile: "calcaire",
+            basalte: "encre", nocturne: "encre",
+          };
           let scheme = localStorage.getItem("crypte-scheme");
-          if (!(scheme in modes)) scheme = legacy[localStorage.getItem("crypte-theme")] || null;
+          if (!(scheme in modes)) scheme = legacy[scheme] || legacy[localStorage.getItem("crypte-theme")] || null;
           if (!(scheme in modes)) {
             scheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "encre" : "calcaire";
           }

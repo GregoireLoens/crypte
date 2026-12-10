@@ -1,6 +1,8 @@
-// Schémas de couleur du design system Crypte (six schémas, trois clairs /
-// trois sombres), appliqués via `data-scheme` / `data-mode` sur <html> et
-// persistés dans localStorage. Voir design/tokens.css.
+// Schémas de couleur du design system Crypte. Depuis la refonte du
+// 2026-12-10, le design system ne conserve que deux schémas canoniques
+// (calcaire en clair, encre en sombre) : les variantes brume / argile /
+// basalte / nocturne ont été retirées et sont migrées vers leur équivalent.
+// Voir design/tokens.css.
 
 export interface Scheme {
   id: string;
@@ -9,18 +11,21 @@ export interface Scheme {
 }
 
 export const SCHEMES: readonly Scheme[] = [
-  { id: "calcaire", label: "Calcaire", mode: "light" },
-  { id: "brume", label: "Brume", mode: "light" },
-  { id: "argile", label: "Argile", mode: "light" },
-  { id: "encre", label: "Encre", mode: "dark" },
-  { id: "basalte", label: "Basalte", mode: "dark" },
-  { id: "nocturne", label: "Nocturne", mode: "dark" },
+  { id: "calcaire", label: "Clair", mode: "light" },
+  { id: "encre", label: "Sombre", mode: "dark" },
 ];
 
 const KEY = "crypte-scheme";
-// Ancienne clé clair/sombre, migrée une fois vers les schémas équivalents.
+// Clé historique clair/sombre, et schémas retirés lors de la refonte.
 const LEGACY_KEY = "crypte-theme";
-const LEGACY_MAP: Record<string, string> = { light: "calcaire", dark: "encre" };
+const LEGACY_MAP: Record<string, string> = {
+  light: "calcaire",
+  dark: "encre",
+  brume: "calcaire",
+  argile: "calcaire",
+  basalte: "encre",
+  nocturne: "encre",
+};
 
 function isScheme(id: string | null | undefined): id is string {
   return id !== null && SCHEMES.some((s) => s.id === id);
@@ -39,7 +44,9 @@ function resolveInitialScheme(): string {
 }
 
 export function initTheme(): void {
-  applyScheme(resolveInitialScheme());
+  const saved = localStorage.getItem(KEY);
+  const legacy = isScheme(saved) ? null : LEGACY_MAP[saved ?? ""];
+  applyScheme(legacy ?? resolveInitialScheme());
   localStorage.removeItem(LEGACY_KEY);
 }
 
