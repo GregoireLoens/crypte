@@ -1,6 +1,6 @@
 {
   "name": "crypte",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Application desktop Crypte (Tauri 2 + Svelte)",
   "type": "module",
   "scripts": {

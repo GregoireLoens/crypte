@@ -33,9 +33,9 @@
 
   --focus: var(--md-sys-color-primary);
   --grid-line: color-mix(in srgb, var(--md-sys-color-primary) 7%, transparent);
-  --success: var(--md-sys-color-primary);
-  --success-container: var(--md-sys-color-primary-container);
-  --on-success-container: var(--md-sys-color-on-primary-container);
+  --success: var(--md-sys-color-success);
+  --success-container: var(--md-sys-color-success-container);
+  --on-success-container: var(--md-sys-color-on-success-container);
 }
 
 *,

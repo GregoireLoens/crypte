@@ -4,6 +4,6 @@
   <circle cx="32" cy="32" r="3.5" fill="#000"/>
   <path d="M30.2 34h3.6l1 7.1a1.3 1.3 0 0 1-1.3 1.5h-2a1.3 1.3 0 0 1-1.3-1.5Z" fill="#000"/>
 </mask></defs>
-<rect width="64" height="64" rx="15" fill="#C1E8DB"/>
-<path d="M18 50V30a14 14 0 0 1 28 0v20Z" fill="#005642" mask="url(#keyhole)"/>
+<rect width="64" height="64" rx="15" fill="#D4E2EE"/>
+<path d="M18 50V30a14 14 0 0 1 28 0v20Z" fill="#2A4A66" mask="url(#keyhole)"/>
 </svg>
