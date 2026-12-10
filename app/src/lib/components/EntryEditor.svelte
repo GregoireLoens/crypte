@@ -225,13 +225,14 @@
 
   .gen-result {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 12px;
   }
 
   .gen-result code {
-    flex: 1;
+    flex: 1 1 180px;
     min-width: 0;
     padding: 8px 10px;
     overflow-x: auto;
@@ -245,8 +246,26 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 24px;
+  }
+
+  @media (max-width: 560px) {
+    .modal {
+      padding: 16px;
+    }
+
+    h3 {
+      font-size: 20px;
+      margin-bottom: 14px;
+    }
+  }
+
+  @media (max-height: 560px) {
+    .modal {
+      max-height: 94vh;
+    }
   }
 </style>

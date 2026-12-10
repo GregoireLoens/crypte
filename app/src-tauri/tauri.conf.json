@@ -15,7 +15,7 @@
         "title": "Crypte",
         "width": 960,
         "height": 640,
-        "minWidth": 720,
+        "minWidth": 360,
         "minHeight": 480
       }
     ],

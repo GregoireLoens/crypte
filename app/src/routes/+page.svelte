@@ -35,6 +35,9 @@
   // Cible de glisser-déposer d'entrée (chemin de groupe, "" = racine).
   let dropTarget = $state<string | null>(null);
 
+  // Vue mono-panneau sous 760 px : liste OU détail, piloté par la sélection.
+  let narrow = $state(false);
+
   // Éditeur
   let editor = $state<
     | null
@@ -60,6 +63,10 @@
       : (selectedGroup.split("/").pop() ?? selectedGroup),
   );
 
+  const selectedGroupInfo = $derived(
+    groups.find((g) => g.path === selectedGroup) ?? null,
+  );
+
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(async () => {
@@ -69,6 +76,14 @@
       unlocked = true;
       await refresh();
     }
+  });
+
+  onMount(() => {
+    const mq = window.matchMedia("(max-width: 760px)");
+    const update = () => (narrow = mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
   });
 
   async function refresh() {
@@ -98,6 +113,12 @@
     } catch (e) {
       setError(e);
     }
+  }
+
+  /** Vue mono-panneau (étroite) : revient à la liste. */
+  function backToList() {
+    selected = null;
+    details = null;
   }
 
   /** Filtre la liste sur un dossier (`null` = toutes les entrées). */
@@ -318,7 +339,7 @@
     }}
   />
 {:else}
-  <div class="app">
+  <div class="app" class:show-detail={narrow && details !== null}>
     <header class="topbar">
       <div class="brand">
         <svg class="brand-door" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
@@ -340,7 +361,7 @@
       <div class="spacer"></div>
       <SchemeSelect />
       <button class="btn filled compact" onclick={saveVault} disabled={!status?.dirty}>
-        <Icon name="check" />Enregistrer
+        <Icon name="check" /><span class="save-label">Enregistrer</span>
       </button>
     </header>
 
@@ -495,6 +516,116 @@
             <Icon name="search" />
           </span>
         </div>
+
+        <!-- Contrôles de dossiers en vue étroite (le rail est masqué sous 760 px) -->
+        <div class="narrow-group-controls">
+          <select
+            class="narrow-group-select"
+            aria-label="Dossier"
+            value={selectedGroup ?? ""}
+            onchange={(e) =>
+              selectGroup((e.target as HTMLSelectElement).value || null)}
+          >
+            <option value="">Toutes les entrées</option>
+            {#each groups as g (g.path)}
+              <option value={g.path}>
+                {"— ".repeat(g.depth)}{g.name} ({g.total_entries})
+              </option>
+            {/each}
+          </select>
+          <button
+            class="icon-btn tonal-icon"
+            title="Nouveau dossier"
+            aria-label="Nouveau dossier"
+            onclick={startCreateGroup}
+          >
+            <Icon name="plus" />
+          </button>
+          {#if selectedGroupInfo}
+            <button
+              class="icon-btn"
+              title="Renommer le dossier"
+              aria-label={`Renommer ${selectedGroupInfo.name}`}
+              onclick={() => startRenameGroup(selectedGroupInfo)}
+            >
+              <Icon name="edit" />
+            </button>
+            <button
+              class="icon-btn danger"
+              title="Supprimer le dossier"
+              aria-label={`Supprimer ${selectedGroupInfo.name}`}
+              onclick={() => selectedGroupInfo && deleteGroup(selectedGroupInfo)}
+            >
+              <Icon name="trash" />
+            </button>
+          {/if}
+        </div>
+
+        {#if creatingGroup}
+          <div class="narrow-group-form">
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="group-edit-input"
+              placeholder="Nom du dossier"
+              aria-label="Nom du nouveau dossier"
+              bind:value={newGroupName}
+              autofocus
+              onkeydown={(e) => {
+                if (e.key === "Enter") commitCreateGroup();
+                if (e.key === "Escape") creatingGroup = false;
+              }}
+            />
+            <button
+              class="icon-btn tonal-icon"
+              title="Créer"
+              aria-label="Créer le dossier"
+              onclick={commitCreateGroup}
+            >
+              <Icon name="check" />
+            </button>
+            <button
+              class="icon-btn"
+              title="Annuler"
+              aria-label="Annuler"
+              onclick={() => (creatingGroup = false)}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+        {/if}
+
+        {#if renamingPath}
+          <div class="narrow-group-form">
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="group-edit-input"
+              aria-label="Nouveau nom du dossier"
+              bind:value={renamingName}
+              autofocus
+              onkeydown={(e) => {
+                if (e.key === "Enter") commitRenameGroup();
+                if (e.key === "Escape") renamingPath = null;
+              }}
+            />
+            <button
+              class="icon-btn tonal-icon"
+              title="Renommer"
+              aria-label="Confirmer le renommage"
+              onclick={commitRenameGroup}
+            >
+              <Icon name="check" />
+            </button>
+            <button
+              class="icon-btn"
+              title="Annuler"
+              aria-label="Annuler"
+              onclick={() => (renamingPath = null)}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
+        {/if}
+
         <EntryList entries={filteredEntries} {selected} onselect={selectEntry} />
         <button
           class="md-fab md-fab--small app-fab"
@@ -508,7 +639,7 @@
 
       <main class="detail-col">
         {#if details}
-          <EntryDetail {details} onedit={openEdit} ondelete={onDelete} />
+          <EntryDetail {details} onedit={openEdit} ondelete={onDelete} onback={backToList} />
         {:else}
           <div class="placeholder">
             <svg class="brand-door" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true">
@@ -532,7 +663,7 @@
 
     <footer class="statusbar">
       <span><span class="status-dot" aria-hidden="true"></span>Coffre déverrouillé</span>
-      <span><Icon name="shield" class="icon-sm" />Zero-knowledge · KDBX local</span>
+      <span class="hide-narrow"><Icon name="shield" class="icon-sm" />Zero-knowledge · KDBX local</span>
       <span class="status-right">
         <Icon name="clock" class="icon-sm" />{status?.dirty
           ? "Modifications non enregistrées"
@@ -925,6 +1056,35 @@
     margin-top: 12px;
   }
 
+  /* Contrôles de dossiers en vue étroite (rail masqué) */
+  .narrow-group-controls {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .narrow-group-select {
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .narrow-group-form {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
   .list-col :global(nav) {
     flex: 1;
     min-height: 0;
@@ -985,16 +1145,27 @@
     margin-left: auto;
   }
 
-  /* Fenêtres étroites : le rail passe en mode icônes seules. */
+  /* Responsive : colonnes qui se resserrent, puis rail en icônes seules,
+     puis vue mono-panneau (liste OU détail) sous 760 px. */
+  @media (max-width: 1100px) {
+    .content {
+      grid-template-columns: 200px minmax(260px, 330px) minmax(0, 1fr);
+    }
+  }
+
   @media (max-width: 980px) {
     .content {
       grid-template-columns: 176px minmax(250px, 320px) minmax(0, 1fr);
     }
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 860px) {
     .content {
-      grid-template-columns: 58px minmax(220px, 300px) minmax(0, 1fr);
+      grid-template-columns: 68px minmax(240px, 300px) minmax(0, 1fr);
+    }
+
+    .rail {
+      padding: 16px 8px;
     }
 
     .rail-label,
@@ -1013,6 +1184,11 @@
       padding: 0;
     }
 
+    .rail-item :global(.icon),
+    .group-main :global(.icon) {
+      padding: 4px 12px;
+    }
+
     .group-row {
       padding-left: 4px;
     }
@@ -1020,6 +1196,75 @@
     .group-main {
       justify-content: center;
       padding: 0;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .content {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rail {
+      display: none;
+    }
+
+    .list-col {
+      border-right: 0;
+    }
+
+    .detail-col {
+      display: none;
+    }
+
+    .app.show-detail .detail-col {
+      display: flex;
+    }
+
+    .app.show-detail .list-col {
+      display: none;
+    }
+
+    .narrow-group-controls,
+    .narrow-group-form {
+      display: flex;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .topbar {
+      gap: 8px;
+      padding: 0 10px;
+    }
+
+    .sep,
+    .window-title {
+      display: none;
+    }
+
+    :global(.scheme-control select) {
+      max-width: 118px;
+    }
+
+    .statusbar .hide-narrow {
+      display: none;
+    }
+
+    .statusbar span {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  }
+
+  @media (max-width: 460px) {
+    .brand-name,
+    .save-label {
+      display: none;
+    }
+
+    .topbar .btn.compact {
+      padding: 0 10px;
     }
   }
 </style>

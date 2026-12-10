@@ -7,10 +7,12 @@
     details,
     onedit,
     ondelete,
+    onback,
   }: {
     details: EntryDetails;
     onedit: () => void;
     ondelete: () => void;
+    onback?: () => void;
   } = $props();
 
   let showPassword = $state(false);
@@ -52,6 +54,16 @@
 
 <section class="detail">
   <header class="detail-head">
+    {#if onback}
+      <button
+        class="icon-btn back-btn"
+        title="Retour à la liste"
+        aria-label="Retour à la liste"
+        onclick={onback}
+      >
+        <Icon name="arrow-left" />
+      </button>
+    {/if}
     <span class="detail-logo" aria-hidden="true">{initial}</span>
     <div class="detail-title">
       <h3>{details.info.title || "(sans titre)"}</h3>
@@ -274,6 +286,12 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px;
+    width: 100%;
+    max-width: 900px;
+  }
+
+  .back-btn {
+    display: none;
   }
 
   .detail-fields .full {
@@ -296,8 +314,11 @@
 
   .strength {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
+    width: 100%;
+    max-width: 900px;
   }
 
   .strength .bars {
@@ -320,7 +341,6 @@
   .strength small {
     color: var(--md-sys-color-on-surface-variant);
     font-size: 11px;
-    white-space: nowrap;
   }
 
   .chip-row {
@@ -333,9 +353,29 @@
     margin-top: auto;
   }
 
+  .detail-note :global(.md-snackbar) {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
   @media (max-width: 960px) {
     .detail-fields {
       grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .back-btn {
+      display: inline-flex;
+    }
+
+    .detail {
+      padding: 16px;
+      gap: 14px;
+    }
+
+    .detail-title h3 {
+      font-size: 18px;
     }
   }
 </style>

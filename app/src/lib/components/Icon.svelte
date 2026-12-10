@@ -27,6 +27,7 @@
     settings: "settings",
     folder: "folder",
     clock: "schedule",
+    "arrow-left": "arrow_back",
   };
 
   let {

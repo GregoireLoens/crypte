@@ -149,7 +149,9 @@
   }
 
   .tag {
+    max-width: 96px;
     padding: 3px 8px;
+    overflow: hidden;
     border-radius: 999px;
     background: var(--md-sys-color-surface-container-high);
     color: var(--md-sys-color-on-surface-variant);
@@ -157,6 +159,7 @@
     font-weight: 500;
     letter-spacing: 0.04em;
     white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .app-item.active .tag {

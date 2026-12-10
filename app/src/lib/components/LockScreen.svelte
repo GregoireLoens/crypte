@@ -159,6 +159,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow-y: auto;
     padding: var(--space-6);
     background-color: var(--md-sys-color-surface-container-low);
   }
@@ -223,8 +224,36 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     justify-content: flex-end;
     margin-top: 20px;
+  }
+
+  .actions .btn {
+    flex: 0 1 auto;
+  }
+
+  @media (max-width: 480px) {
+    .lock {
+      padding: 16px;
+    }
+
+    .card {
+      padding: 20px;
+    }
+
+    h1 {
+      font-size: 24px;
+    }
+
+    .scheme-slot {
+      top: 8px;
+      right: 8px;
+    }
+
+    .actions .btn {
+      flex: 1 1 100%;
+    }
   }
 </style>
