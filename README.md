@@ -23,7 +23,8 @@ crypte/
 ├── Makefile           # build / dev / check en une commande
 ├── scripts/
 │   ├── build-release.sh   # make build (AppImage + binaire dans dist/)
-│   └── install.sh         # installation / mise à jour en une ligne
+│   ├── install.sh         # installation / mise à jour en une ligne
+│   └── test-install.sh    # tests sandbox d'install.sh (sans réseau)
 ├── crates/
 │   └── crypte-core/   # cœur Rust : ouverture/écriture kdbx, CRUD, générateur
 └── app/               # application Tauri 2 + frontend Svelte
@@ -35,14 +36,30 @@ crypte/
 curl -fsSL https://raw.githubusercontent.com/GregoireLoens/crypte/main/scripts/install.sh | bash
 ```
 
-Installe la dernière release (AppImage vérifiée par sommes SHA-256) :
+Installe la dernière release (AppImage vérifiée par somme SHA-256) :
 commande `crypte` dans `~/.local/bin`, icône et entrée dans le menu des applications.
 
-- **Mettre à jour** : relancer exactement la même commande (no-op si déjà à jour).
+- **Mettre à jour** : relancer exactement la même commande (no-op si déjà à jour) —
+  ou son alias explicite `--update`.
+- **Vérifier sans installer** : ajouter `--check` (affiche la version installée et la
+  dernière disponible ; codes de retour : `0` = à jour, `2` = mise à jour disponible).
 - **Version précise** : ajouter `--version 0.1.0` (via `bash -s -- --version 0.1.0` après le pipe).
+  Revenir à une version plus ancienne que l'installée exige `--force` (anti-downgrade).
 - **Désinstaller** : `curl -fsSL https://raw.githubusercontent.com/GregoireLoens/crypte/main/scripts/install.sh | bash -s -- --uninstall`
+  (binaire, menu, icône et configuration supprimés ; tes coffres `.kdbx` ne sont jamais touchés).
 
-Depuis un clone, `./scripts/install.sh --from-build` installe l'AppImage de `dist/` sans réseau.
+Depuis un clone, l'équivalent sans réseau (et dans l'autre sens, pour mettre à jour
+depuis les sources) :
+
+```sh
+./scripts/install.sh --from-build   # installe l'AppImage de dist/ (no-op si déjà à jour)
+make install                        # idem, avec build préalable si dist/ est vide
+make update                         # rebuild complet puis réinstallation
+make uninstall                      # désinstallation
+```
+
+Le script d'installation est testé en sandbox (HOME temporaire, faux téléchargements,
+aucun réseau) par `scripts/test-install.sh` — aussi lancé par `make check`.
 
 ## Build depuis les sources
 
