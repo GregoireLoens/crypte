@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
   import Icon from "./Icon.svelte";
   import SchemeSelect from "./SchemeSelect.svelte";
 
   let { onUnlocked }: { onUnlocked: () => void } = $props();
+
+  // Clé de persistance du chemin du dernier coffre ouvert (jamais de mot de passe).
+  const LAST_VAULT_KEY = "crypte-last-vault";
 
   let mode = $state<"choose" | "open" | "create">("choose");
   let path = $state("");
@@ -13,11 +17,32 @@
   let error = $state("");
   let busy = $state(false);
 
+  // Au montage : si un dernier coffre est mémorisé, afficher directement
+  // le formulaire « Coffre verrouillé » (comme KeePass), sans repasser
+  // par l'écran de choix.
+  onMount(() => {
+    const last = localStorage.getItem(LAST_VAULT_KEY);
+    if (last && last.trim() !== "") {
+      path = last;
+      mode = "open";
+    }
+  });
+
+  // Dossier parent d'un chemin (gère « / » et « \ » Windows), ou "" si absent.
+  function parentDir(p: string): string {
+    const sep = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+    return sep > 0 ? p.slice(0, sep) : "";
+  }
+
   async function pickExisting() {
+    // Ouvrir le dialogue sur le dossier du dernier coffre mémorisé, s'il existe.
+    const last = localStorage.getItem(LAST_VAULT_KEY);
+    const defaultPath = last ? parentDir(last) : "";
     const selected = await openDialog({
       title: "Ouvrir un coffre",
       filters: [{ name: "Coffres KeePass", extensions: ["kdbx"] }],
       multiple: false,
+      ...(defaultPath ? { defaultPath } : {}),
     });
     if (typeof selected === "string") {
       path = selected;
@@ -55,6 +80,8 @@
       } else {
         await api.vaultOpen(path, password);
       }
+      // Mémoriser le chemin du dernier coffre (uniquement le chemin, pas le mot de passe).
+      localStorage.setItem(LAST_VAULT_KEY, path);
       onUnlocked();
     } catch (e) {
       error = String(e);
