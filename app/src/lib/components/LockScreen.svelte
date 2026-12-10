@@ -12,6 +12,9 @@
 
   let mode = $state<"choose" | "open" | "create">("choose");
   let path = $state("");
+  // Chemin du dernier coffre mémorisé (chargé au montage), pour pouvoir
+  // revenir directement sur son formulaire « Coffre verrouillé ».
+  let lastVault = $state<string | null>(null);
   let password = $state("");
   let confirm = $state("");
   let error = $state("");
@@ -42,12 +45,29 @@
     }
     if (!last) last = localStorage.getItem(LAST_VAULT_KEY);
     if (last && last.trim() !== "") {
+      lastVault = last;
       path = last;
       mode = "open";
     }
   });
 
+  // Bouton « Ouvrir un coffre… » de l'écran de choix : si un dernier coffre
+  // est mémorisé, on arrive d'abord sur le formulaire « Coffre verrouillé »
+  // (avec « Choisir un autre coffre… ») ; sinon, dialogue de sélection direct.
+  function openLast() {
+    if (lastVault && lastVault.trim() !== "") {
+      path = lastVault;
+      mode = "open";
+      error = "";
+    } else {
+      pickExisting();
+    }
+  }
+
   async function pickExisting() {
+    // Ouvre le dialogue natif de sélection de fichier. Utilisé par
+    // « Choisir un autre coffre… » et comme repli de openLast() quand aucun
+    // coffre n'est mémorisé.
     // Présélectionner le dernier coffre lui-même (le plugin dialogue le
     // met en avant dans son dossier), pas seulement son dossier parent.
     const defaultPath = path || localStorage.getItem(LAST_VAULT_KEY) || "";
@@ -126,7 +146,7 @@
       <h1>Crypte</h1>
       <p class="muted tagline">Gestionnaire de mots de passe local, compatible KeePass.</p>
       <div class="actions">
-        <button class="btn filled" onclick={pickExisting}>
+        <button class="btn filled" onclick={openLast}>
           <Icon name="unlock" />Ouvrir un coffre…
         </button>
         <button class="btn tonal" onclick={pickNew}>Créer un coffre…</button>
