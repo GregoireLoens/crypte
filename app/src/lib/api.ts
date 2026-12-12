@@ -13,9 +13,9 @@ import type {
 /** Chemin du dernier coffre ouvert (persisté côté backend), ou `null`. */
 export const lastVaultPath = () => invoke<string | null>("last_vault_path");
 
-/** Chemin du fichier clé du dernier coffre (ou `null`). */
-export const lastKeyfilePath = () =>
-  invoke<string | null>("last_keyfile_path");
+/** Fichier clé mémorisé pour un coffre donné (ou `null`). */
+export const keyfileForVault = (vault: string) =>
+  invoke<string | null>("keyfile_for_vault", { vault });
 
 /** Vérifie qu'un fichier clé est lisible (rejette sinon). */
 export const keyfileCheck = (path: string) =>

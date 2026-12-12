@@ -61,8 +61,16 @@ fn parse_uuid(s: &str) -> CmdResult<Uuid> {
 // ce qui perdait la présélection d'un mode à l'autre.
 
 const LAST_VAULT_FILE: &str = "last-vault.txt";
-/// Chemin du fichier clé utilisé par le dernier coffre (facultatif).
-const LAST_KEYFILE_FILE: &str = "last-keyfile.txt";
+/// Association coffre → fichier clé (JSON), une entrée par coffre déjà ouvert
+/// avec un fichier clé : rouvrir un coffre retrouve le bon fichier même si
+/// d'autres coffres ont été ouverts entre-temps (comme KeePassXC, qui stocke
+/// l'association par base).
+const KEYFILES_FILE: &str = "keyfiles.json";
+/// Ancien emplacement global (un seul fichier clé) : migré puis supprimé.
+const LEGACY_LAST_KEYFILE_FILE: &str = "last-keyfile.txt";
+
+/// Association chemin de coffre → chemin de fichier clé.
+type KeyfileMap = std::collections::BTreeMap<String, String>;
 
 fn config_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|dir| dir.join(name))
@@ -72,8 +80,23 @@ fn last_vault_file(app: &AppHandle) -> Option<PathBuf> {
     config_file(app, LAST_VAULT_FILE)
 }
 
-fn last_keyfile_file(app: &AppHandle) -> Option<PathBuf> {
-    config_file(app, LAST_KEYFILE_FILE)
+fn keyfiles_file(app: &AppHandle) -> Option<PathBuf> {
+    config_file(app, KEYFILES_FILE)
+}
+
+/// Lit l'association coffre → fichier clé (vide si absente ou corrompue).
+fn read_keyfile_map(file: &Path) -> KeyfileMap {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Écrit l'association coffre → fichier clé (best effort).
+fn write_keyfile_map(file: &Path, map: &KeyfileMap) {
+    if let Ok(json) = serde_json::to_string_pretty(map) {
+        write_config_file(file, &json);
+    }
 }
 
 /// Lit le dernier coffre mémorisé, seulement s'il existe toujours sur disque.
@@ -94,17 +117,6 @@ fn read_last_keyfile(file: &Path) -> Option<String> {
 /// un échec d'écriture ne doit pas empêcher le déverrouillage).
 fn write_last_vault(file: &Path, vault_path: &str) {
     write_config_file(file, vault_path);
-}
-
-/// Mémorise (ou oublie, avec `None`) le fichier clé associé au coffre.
-fn write_last_keyfile(file: &Path, keyfile_path: Option<&str>) {
-    match keyfile_path {
-        Some(path) => write_config_file(file, path),
-        // Un coffre ouvert sans fichier clé ne doit pas garder l'ancien chemin.
-        None => {
-            let _ = std::fs::remove_file(file);
-        }
-    }
 }
 
 fn write_config_file(file: &Path, value: &str) {
@@ -128,17 +140,45 @@ fn last_vault_path(app: AppHandle) -> CmdResult<Option<String>> {
     Ok(last)
 }
 
-/// Chemin du fichier clé utilisé par le dernier coffre, s'il y en avait un.
+/// Fichier clé associé à un coffre déjà ouvert avec un fichier clé.
+///
+/// L'association est mémorisée **par coffre** : ouvrir un autre coffre ne fait
+/// pas ressurgir le fichier clé précédent. L'entrée est purgée si le fichier
+/// clé a disparu du disque. L'ancien fichier global `last-keyfile.txt` est
+/// migré vers cette association lors du premier appel, puis supprimé.
 #[tauri::command]
-fn last_keyfile_path(app: AppHandle) -> CmdResult<Option<String>> {
-    let Some(file) = last_keyfile_file(&app) else {
+fn keyfile_for_vault(app: AppHandle, vault: String) -> CmdResult<Option<String>> {
+    let Some(file) = keyfiles_file(&app) else {
         return Ok(None);
     };
-    let last = read_last_keyfile(&file);
-    if last.is_none() {
-        let _ = std::fs::remove_file(&file);
+    let mut map = read_keyfile_map(&file);
+    if let Some(path) = map.get(&vault) {
+        if Path::new(path).is_file() {
+            return Ok(Some(path.clone()));
+        }
+        // Fichier clé déplacé ou supprimé : on oublie l'association périmée.
+        map.remove(&vault);
+        write_keyfile_map(&file, &map);
     }
-    Ok(last)
+
+    // Migration de l'ancien fichier global : il ne concerne que le dernier
+    // coffre ouvert, on ne l'associe donc qu'à celui-ci.
+    let Some(legacy_file) = config_file(&app, LEGACY_LAST_KEYFILE_FILE) else {
+        return Ok(None);
+    };
+    let legacy = read_last_keyfile(&legacy_file);
+    let is_last_vault = last_vault_file(&app)
+        .and_then(|f| read_last_vault(&f))
+        .is_some_and(|last| last == vault);
+    match (legacy, is_last_vault) {
+        (Some(keyfile), true) => {
+            map.insert(vault, keyfile.clone());
+            write_keyfile_map(&file, &map);
+            let _ = std::fs::remove_file(&legacy_file);
+            Ok(Some(keyfile))
+        }
+        _ => Ok(None),
+    }
 }
 
 // -- Fichiers clés -----------------------------------------------------------
@@ -187,8 +227,23 @@ fn finish_open(
     if let Some(file) = last_vault_file(app) {
         write_last_vault(&file, &status.path);
     }
-    if let Some(file) = last_keyfile_file(app) {
-        write_last_keyfile(&file, status.keyfile.as_deref());
+    // Association par coffre : un coffre ouvert sans fichier clé oublie
+    // l'ancienne association (jamais de fichier clé hérité d'un autre coffre).
+    if let Some(file) = keyfiles_file(app) {
+        let mut map = read_keyfile_map(&file);
+        match status.keyfile.as_deref() {
+            Some(keyfile) => {
+                map.insert(status.path.clone(), keyfile.to_string());
+            }
+            None => {
+                map.remove(&status.path);
+            }
+        }
+        write_keyfile_map(&file, &map);
+        // L'ancien fichier global est remplacé par l'association par coffre.
+        if let Some(legacy) = config_file(app, LEGACY_LAST_KEYFILE_FILE) {
+            let _ = std::fs::remove_file(legacy);
+        }
     }
     *state.vault.lock().map_err(to_string)? = Some(vault);
     Ok(status)
@@ -349,7 +404,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             last_vault_path,
-            last_keyfile_path,
+            keyfile_for_vault,
             keyfile_check,
             keyfile_generate,
             vault_create,
@@ -410,22 +465,40 @@ mod tests {
     }
 
     #[test]
-    fn last_keyfile_round_trip_and_cleared_without_keyfile() {
-        let dir = temp_dir("last-keyfile");
-        let keyfile = dir.join("coffre.key");
-        std::fs::write(&keyfile, [0u8; 32]).unwrap();
-        let file = dir.join(LAST_KEYFILE_FILE);
+    fn keyfile_map_round_trip_per_vault() {
+        let dir = temp_dir("keyfiles");
+        let file = dir.join(KEYFILES_FILE);
 
-        assert_eq!(read_last_keyfile(&file), None);
-        write_last_keyfile(&file, Some(keyfile.to_str().unwrap()));
-        assert_eq!(
-            read_last_keyfile(&file),
-            keyfile.to_str().map(str::to_string)
-        );
+        assert!(read_keyfile_map(&file).is_empty());
 
-        // Un coffre ouvert sans fichier clé oublie l'ancien chemin.
-        write_last_keyfile(&file, None);
-        assert!(!file.exists());
+        // Deux coffres, deux fichiers clés différents : l'association est
+        // mémorisée par coffre, pas globalement.
+        let mut map = read_keyfile_map(&file);
+        map.insert("a.kdbx".into(), "a.key".into());
+        map.insert("b.kdbx".into(), "b.key".into());
+        write_keyfile_map(&file, &map);
+
+        let map = read_keyfile_map(&file);
+        assert_eq!(map.get("a.kdbx").map(String::as_str), Some("a.key"));
+        assert_eq!(map.get("b.kdbx").map(String::as_str), Some("b.key"));
+
+        // Oublier un coffre ne touche pas à l'association de l'autre.
+        let mut map = read_keyfile_map(&file);
+        map.remove("a.kdbx");
+        write_keyfile_map(&file, &map);
+        let map = read_keyfile_map(&file);
+        assert!(!map.contains_key("a.kdbx"));
+        assert_eq!(map.get("b.kdbx").map(String::as_str), Some("b.key"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupted_keyfile_map_reads_as_empty() {
+        let dir = temp_dir("keyfiles-corrupt");
+        let file = dir.join(KEYFILES_FILE);
+        std::fs::write(&file, b"{not json").unwrap();
+        assert!(read_keyfile_map(&file).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

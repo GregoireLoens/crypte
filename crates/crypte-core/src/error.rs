@@ -28,6 +28,9 @@ pub enum Error {
     #[error("credentials invalides : {0}")]
     InvalidCredentials(String),
 
+    #[error("mot de passe ou fichier clé incorrect — vérifiez les deux facteurs")]
+    WrongKey,
+
     #[error("fichier clé : {0}")]
     KeyFile(String),
 }
@@ -47,12 +50,25 @@ macro_rules! impl_keepass_from {
 }
 
 impl_keepass_from!(
-    keepass::db::DatabaseOpenError,
     keepass::db::DatabaseSaveError,
     keepass::db::DatabaseUpgradeError,
     keepass::db::DestinationGroupNotFoundError,
     keepass::db::MoveGroupError,
 );
+
+/// Clé composite (mot de passe et/ou fichier clé) erronée : cas le plus
+/// fréquent à l'ouverture, on lui donne un message actionnable plutôt que
+/// « Incorrect key » (anglais, technique) remonté par la crate.
+impl From<keepass::db::DatabaseOpenError> for Error {
+    fn from(e: keepass::db::DatabaseOpenError) -> Self {
+        use keepass::db::DatabaseOpenError;
+        use keepass::error::DatabaseKeyError;
+        match e {
+            DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => Error::WrongKey,
+            other => Error::Kdbx(other.to_string()),
+        }
+    }
+}
 
 /// Chemin du coffre concerné par une erreur (utile pour les messages UI).
 pub fn context_path(err: &Error, path: &Path) -> String {

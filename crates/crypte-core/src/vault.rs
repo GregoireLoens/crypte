@@ -762,4 +762,23 @@ mod tests {
         let (iterations, memory) = argon2_params(&db.config);
         assert_eq!((iterations, memory), (3, 64 * 1024 * 1024));
     }
+
+    #[test]
+    fn wrong_key_gets_an_actionable_french_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wrong-key.kdbx");
+        Vault::create(&path, SecretString::from("master-pw".to_string())).unwrap();
+
+        // Mauvais mot de passe : message français actionnable, pas
+        // « Incorrect key » (anglais, technique) remonté par la crate.
+        let err = match Vault::open(&path, SecretString::from("wrong-pw".to_string())) {
+            Ok(_) => panic!("un coffre a été ouvert avec un mauvais mot de passe"),
+            Err(e) => e,
+        };
+        assert!(
+            matches!(err, Error::WrongKey),
+            "erreur inattendue : {err:?}"
+        );
+        assert!(err.to_string().contains("vérifiez les deux facteurs"));
+    }
 }

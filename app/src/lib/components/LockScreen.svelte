@@ -57,24 +57,24 @@
       path = last;
       mode = "open";
     }
-    // Fichier clé utilisé au dernier déverrouillage : présélectionné pour que
-    // la simple saisie du mot de passe (ou Entrée) suffise à rouvrir.
-    try {
-      const savedKeyfile = await api.lastKeyfilePath();
-      if (savedKeyfile) keyfile = savedKeyfile;
-    } catch {
-      /* présélection best effort */
-    }
+    // Fichier clé associé au dernier coffre : présélectionné pour que la
+    // simple saisie du mot de passe (ou Entrée) suffise à rouvrir. Associé
+    // au coffre (pas au dernier utilisé) : ouvrir un autre coffre plus tard
+    // ne fera pas ressurgir ce fichier.
+    if (lastVault) await loadKeyfileFor(lastVault);
   });
 
   // Bouton « Ouvrir un coffre… » de l'écran de choix : si un dernier coffre
   // est mémorisé, on arrive d'abord sur le formulaire « Coffre verrouillé »
   // (avec « Choisir un autre coffre… ») ; sinon, dialogue de sélection direct.
-  function openLast() {
+  async function openLast() {
     if (lastVault && lastVault.trim() !== "") {
       path = lastVault;
       mode = "open";
       error = "";
+      // Recharge l'association du dernier coffre : le champ a pu être
+      // modifié en explorant un autre coffre entre-temps.
+      await loadKeyfileFor(lastVault);
     } else {
       pickExisting();
     }
@@ -96,6 +96,22 @@
     if (typeof selected === "string") {
       path = selected;
       mode = "open";
+      await loadKeyfileFor(selected);
+    }
+  }
+
+  /**
+   * Charge le fichier clé mémorisé pour CE coffre (jamais celui d'un autre
+   * coffre) ; le champ est vidé s'il n'y a pas d'association.
+   */
+  async function loadKeyfileFor(vault: string) {
+    keyfile = "";
+    try {
+      const found = (await api.keyfileForVault(vault)) ?? "";
+      // Ignore la réponse si l'utilisateur a changé de coffre entre-temps.
+      if (path === vault) keyfile = found;
+    } catch {
+      /* présélection best effort */
     }
   }
 
@@ -107,6 +123,8 @@
     });
     if (target) {
       path = target;
+      // Un coffre neuf n'hérite jamais du fichier clé d'un autre coffre.
+      keyfile = "";
       mode = "create";
       error = "";
     }
