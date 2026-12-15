@@ -202,3 +202,52 @@ fn entry_not_found() {
     assert!(vault.delete_entry(missing).is_err());
     assert!(vault.update_entry(missing, draft("x")).is_err());
 }
+
+#[test]
+fn save_keeps_backup_of_previous_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backup.kdbx");
+    let bak = dir.path().join("backup.kdbx.bak");
+
+    // Création : aucun fichier précédent → pas de backup.
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    assert!(!bak.exists());
+
+    // Première réécriture : le backup contient la version vide.
+    vault.add_entry("", draft("Avant")).unwrap();
+    vault.save().unwrap();
+    assert!(bak.exists());
+    assert_eq!(
+        Vault::open(&bak, pw("master-pw")).unwrap().entries().len(),
+        0
+    );
+
+    // Seconde réécriture : le backup contient la version à 1 entrée.
+    vault.add_entry("", draft("Après")).unwrap();
+    vault.save().unwrap();
+    assert_eq!(
+        Vault::open(&bak, pw("master-pw")).unwrap().entries().len(),
+        1
+    );
+    assert_eq!(
+        Vault::open(&path, pw("master-pw")).unwrap().entries().len(),
+        2
+    );
+}
+
+#[test]
+fn create_refuses_existing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("exists.kdbx");
+
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    vault.add_entry("", draft("Original")).unwrap();
+    vault.save().unwrap();
+    drop(vault);
+
+    // Création sur un fichier existant → refusée, fichier intact.
+    let err = Vault::create(&path, pw("autre-pw"));
+    assert!(matches!(err, Err(crypte_core::Error::AlreadyExists)));
+    let reopened = Vault::open(&path, pw("master-pw")).unwrap();
+    assert_eq!(reopened.entries().len(), 1);
+}

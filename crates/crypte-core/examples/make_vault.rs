@@ -14,6 +14,12 @@ fn main() {
         .cloned()
         .unwrap_or_else(|| "correct-horse-battery-staple".into());
 
+    // Fixture de test : la création refuse d'écraser un fichier existant,
+    // on supprime donc la cible précédente (usage répété du même chemin).
+    if std::path::Path::new(&path).exists() {
+        std::fs::remove_file(&path).expect("suppression de la cible existante");
+    }
+
     let mut vault = Vault::create(&path, SecretString::from(password)).expect("création");
     vault
         .add_entry(

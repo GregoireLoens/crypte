@@ -178,11 +178,18 @@ impl Vault {
     }
 
     /// Crée un coffre neuf protégé par mot de passe et/ou fichier clé.
+    ///
+    /// Refuse d'écraser un fichier existant : la création est réservée aux
+    /// coffres neufs (un coffre existant s'ouvre, il ne se recreate pas).
     pub fn create_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        if path.exists() {
+            return Err(Error::AlreadyExists);
+        }
         credentials.validate()?;
         let mut vault = Self {
             db: Database::new(),
-            path: path.as_ref().to_path_buf(),
+            path,
             credentials,
             dirty: true,
         };
@@ -203,7 +210,8 @@ impl Vault {
         self.credentials.keyfile()?.name().map(str::to_string)
     }
 
-    /// Sauvegarde atomique : écrit dans un temporaire puis `rename`.
+    /// Sauvegarde atomique : l'ancienne version est d'abord copiée en
+    /// `.bak`, puis l'écriture se fait dans un temporaire suivi de `rename`.
     ///
     /// La crate `keepass` n'écrit que du KDBX 4.1 → `upgrade()` d'abord.
     /// Les paramètres KDF sont aussi renforcés s'ils sont trop faibles
@@ -214,6 +222,12 @@ impl Vault {
         // La clé est reconstruite *avant* d'écrire quoi que ce soit : un
         // fichier clé devenu illisible ne doit pas laisser un `.tmp` orphelin.
         let key = self.credentials.to_database_key()?;
+        // L'ancienne version est conservée en `.bak` avant d'écraser le
+        // coffre : en cas de corruption, la version précédente reste
+        // récupérable.
+        if self.path.exists() {
+            std::fs::copy(&self.path, self.backup_path())?;
+        }
         let tmp = self.tmp_path();
         {
             let mut file = File::create(&tmp)?;
@@ -230,6 +244,12 @@ impl Vault {
     fn tmp_path(&self) -> PathBuf {
         let mut name = self.path.file_name().unwrap_or_default().to_os_string();
         name.push(".tmp");
+        self.path.with_file_name(name)
+    }
+
+    fn backup_path(&self) -> PathBuf {
+        let mut name = self.path.file_name().unwrap_or_default().to_os_string();
+        name.push(".bak");
         self.path.with_file_name(name)
     }
 

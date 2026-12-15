@@ -28,6 +28,9 @@ pub enum Error {
     #[error("credentials invalides : {0}")]
     InvalidCredentials(String),
 
+    #[error("le fichier existe déjà — création refusée pour éviter un écrasement")]
+    AlreadyExists,
+
     #[error("mot de passe ou fichier clé incorrect — vérifiez les deux facteurs")]
     WrongKey,
 
