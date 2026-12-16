@@ -233,6 +233,51 @@ fn save_keeps_backup_of_previous_version() {
         Vault::open(&path, pw("master-pw")).unwrap().entries().len(),
         2
     );
+
+    // La copie atomique ne laisse pas de `.bak.tmp` derrière elle.
+    assert!(!dir.path().join("backup.kdbx.bak.tmp").exists());
+
+    // Permissions propriétaire (0600) sur le coffre et son backup.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&bak), 0o600);
+    }
+}
+
+#[test]
+fn save_failure_does_not_corrupt_existing_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fragile.kdbx");
+    let bak = dir.path().join("fragile.kdbx.bak");
+
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    vault.add_entry("", draft("Avant")).unwrap();
+    vault.save().unwrap();
+
+    // Empêche l'écriture du backup : un dossier occupe le chemin `.bak`.
+    std::fs::remove_file(&bak).unwrap();
+    std::fs::create_dir(&bak).unwrap();
+
+    vault.add_entry("", draft("Après")).unwrap();
+    assert!(vault.save().is_err());
+
+    // Le coffre d'origine est intact (il n'a pas été réécrit).
+    let reopened = Vault::open(&path, pw("master-pw")).unwrap();
+    assert_eq!(reopened.entries().len(), 1);
+}
+
+#[test]
+fn create_invalid_credentials_leaves_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vide.kdbx");
+
+    // Crédentials invalides (aucun facteur) : refusé avant toute écriture.
+    let res = Vault::create_with(&path, crypte_core::vault::Credentials::default());
+    assert!(res.is_err());
+    assert!(!path.exists());
 }
 
 #[test]

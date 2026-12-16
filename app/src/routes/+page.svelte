@@ -400,7 +400,7 @@
         <div class="group-tree" aria-label="Dossiers du coffre">
           {#each groups as group (group.path)}
             {#if renamingPath === group.path}
-              <div class="group-row editing" style="--depth:{group.depth}">
+              <div class="group-row editing" data-depth={Math.min(group.depth, 8)}>
                 <Icon name="folder" />
                 <!-- svelte-ignore a11y_autofocus -->
                 <input
@@ -421,7 +421,7 @@
                 role="group"
                 class:active={selectedGroup === group.path}
                 class:drop-hover={dropTarget === group.path}
-                style="--depth:{group.depth}"
+                data-depth={Math.min(group.depth, 8)}
                 ondragover={(e) => onGroupDragOver(e, group.path)}
                 ondragleave={() => onGroupDragLeave(group.path)}
                 ondrop={(e) => onGroupDrop(e, group.path)}
@@ -458,7 +458,7 @@
           {/each}
 
           {#if creatingGroup}
-            <div class="group-row editing" style="--depth:{creatingDepth}">
+            <div class="group-row editing" data-depth={Math.min(creatingDepth, 8)}>
               <Icon name="folder" />
               <!-- svelte-ignore a11y_autofocus -->
               <input
@@ -840,6 +840,18 @@
     color: var(--on-surface-variant);
     transition: background var(--duration) var(--ease), color var(--duration) var(--ease);
   }
+
+  /* Profondeur d'imbrication via attribut (pas de style= inline, CSP stricte).
+     Au-delà de 8 niveaux l'indentation est plafonnée. */
+  .group-row[data-depth="0"] { --depth: 0; }
+  .group-row[data-depth="1"] { --depth: 1; }
+  .group-row[data-depth="2"] { --depth: 2; }
+  .group-row[data-depth="3"] { --depth: 3; }
+  .group-row[data-depth="4"] { --depth: 4; }
+  .group-row[data-depth="5"] { --depth: 5; }
+  .group-row[data-depth="6"] { --depth: 6; }
+  .group-row[data-depth="7"] { --depth: 7; }
+  .group-row[data-depth="8"] { --depth: 8; }
 
   .group-row:hover {
     background: color-mix(in srgb, var(--on-surface) 6%, transparent);

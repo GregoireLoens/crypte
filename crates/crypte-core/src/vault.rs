@@ -8,8 +8,8 @@
 //! avec des IDs. On localise d'abord `(GroupId, EntryId)` en lecture seule,
 //! puis on mute via `db.group_mut(..).entry_mut(..)`.
 
-use std::fs::File;
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use keepass::{
@@ -180,20 +180,31 @@ impl Vault {
     /// Crée un coffre neuf protégé par mot de passe et/ou fichier clé.
     ///
     /// Refuse d'écraser un fichier existant : la création est réservée aux
-    /// coffres neufs (un coffre existant s'ouvre, il ne se recreate pas).
+    /// coffres neufs (un coffre existant s'ouvre, il ne se recrée pas).
     pub fn create_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        if path.exists() {
-            return Err(Error::AlreadyExists);
-        }
         credentials.validate()?;
+        // Réservation atomique du chemin (`create_new`) : pas de fenêtre
+        // TOCTOU entre une vérification `exists()` et le renommage final.
+        // Un fichier (ou dossier) déjà présent est refusé sans être touché.
+        match open_private(&path, true) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(Error::AlreadyExists);
+            }
+            Err(e) => return Err(e.into()),
+        }
         let mut vault = Self {
             db: Database::new(),
             path,
             credentials,
             dirty: true,
         };
-        vault.save()?;
+        if let Err(e) = vault.write_atomic(false) {
+            // Ne pas laisser le fichier de réservation vide derrière soi.
+            let _ = std::fs::remove_file(&vault.path);
+            return Err(e);
+        }
         Ok(vault)
     }
 
@@ -218,6 +229,12 @@ impl Vault {
     /// (voir [`harden_kdf`]) : les coffres créés par les anciennes versions
     /// sont donc corrigés à la première réécriture.
     pub fn save(&mut self) -> Result<()> {
+        self.write_atomic(true)
+    }
+
+    /// Écriture atomique du coffre ; `keep_backup` conserve la version
+    /// précédente en `.bak` (désactivé lors de la création initiale).
+    fn write_atomic(&mut self, keep_backup: bool) -> Result<()> {
         harden_kdf(&mut self.db.config);
         // La clé est reconstruite *avant* d'écrire quoi que ce soit : un
         // fichier clé devenu illisible ne doit pas laisser un `.tmp` orphelin.
@@ -225,12 +242,12 @@ impl Vault {
         // L'ancienne version est conservée en `.bak` avant d'écraser le
         // coffre : en cas de corruption, la version précédente reste
         // récupérable.
-        if self.path.exists() {
-            std::fs::copy(&self.path, self.backup_path())?;
+        if keep_backup && self.path.exists() {
+            self.write_backup()?;
         }
-        let tmp = self.tmp_path();
+        let tmp = self.sibling(".tmp");
         {
-            let mut file = File::create(&tmp)?;
+            let mut file = open_private(&tmp, false)?;
             self.db.upgrade()?;
             self.db.save(&mut file, key)?;
             file.flush()?;
@@ -241,15 +258,25 @@ impl Vault {
         Ok(())
     }
 
-    fn tmp_path(&self) -> PathBuf {
-        let mut name = self.path.file_name().unwrap_or_default().to_os_string();
-        name.push(".tmp");
-        self.path.with_file_name(name)
+    /// Copie atomique de la version précédente en `.bak` : écriture dans
+    /// `.bak.tmp` puis `rename`, permissions propriétaire (0600) sur Unix.
+    fn write_backup(&self) -> Result<()> {
+        let bak_tmp = self.sibling(".bak.tmp");
+        let bak = self.sibling(".bak");
+        std::fs::copy(&self.path, &bak_tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bak_tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(&bak_tmp, &bak)?;
+        Ok(())
     }
 
-    fn backup_path(&self) -> PathBuf {
+    /// Chemin voisin du coffre avec un suffixe donné (`.tmp`, `.bak`…).
+    fn sibling(&self, suffix: &str) -> PathBuf {
         let mut name = self.path.file_name().unwrap_or_default().to_os_string();
-        name.push(".bak");
+        name.push(suffix);
         self.path.with_file_name(name)
     }
 
@@ -607,6 +634,33 @@ impl Vault {
         }
         Ok(current)
     }
+}
+
+/// Ouvre un fichier en écriture avec permissions propriétaire (0600) sur Unix.
+///
+/// `create_new` réserve un chemin neuf de façon atomique ; sinon le fichier
+/// est créé/tronqué et ses permissions réalignées sur 0600 (cas d'un `.tmp`
+/// résiduel après un crash).
+fn open_private(path: &Path, create_new: bool) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true);
+    if create_new {
+        opts.create_new(true);
+    } else {
+        opts.create(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path)?;
+    #[cfg(unix)]
+    if !create_new {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 /// Renforce les paramètres KDF d'une base s'ils sont trop faibles pour

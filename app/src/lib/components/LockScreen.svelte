@@ -20,6 +20,8 @@
   // Fichier clé facultatif (`""` = aucun), combiné au mot de passe s'il y en a un.
   let keyfile = $state("");
   let error = $state("");
+  // Erreur « fichier existe déjà » à la création : propose d'ouvrir le coffre.
+  let existingVault = $state(false);
   let busy = $state(false);
   let pwInput = $state<HTMLInputElement | null>(null);
 
@@ -127,7 +129,18 @@
       keyfile = "";
       mode = "create";
       error = "";
+      existingVault = false;
     }
+  }
+
+  /** Après un refus « existe déjà » à la création : bascule sur l'ouverture. */
+  async function openExistingAfterCreateError() {
+    existingVault = false;
+    error = "";
+    password = "";
+    confirm = "";
+    mode = "open";
+    await loadKeyfileFor(path);
   }
 
   // -- Fichier clé ----------------------------------------------------------
@@ -188,6 +201,7 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     error = "";
+    existingVault = false;
     const usesKeyfile = keyfile.trim() !== "";
     // Les deux facteurs sont facultatifs individuellement, mais il en faut un.
     if (!password && !usesKeyfile) {
@@ -210,7 +224,12 @@
       localStorage.setItem(LAST_VAULT_KEY, path);
       onUnlocked();
     } catch (e) {
-      error = String(e);
+      const message = String(e);
+      error = message;
+      // Le backend remonte l'erreur typée sous forme de message localisé.
+      if (mode === "create" && message.includes("existe déjà")) {
+        existingVault = true;
+      }
       password = "";
       confirm = "";
     } finally {
@@ -266,6 +285,16 @@
           <Icon name="alert" />
           <span>{error}</span>
         </div>
+      {/if}
+
+      {#if existingVault}
+        <button
+          type="button"
+          class="btn text change-vault"
+          onclick={openExistingAfterCreateError}
+        >
+          Ouvrir ce coffre existant…
+        </button>
       {/if}
 
       <div class="md-field md-field--outlined">

@@ -31,6 +31,9 @@ coffres `.kdbx` eux-mêmes (format KeePass standard) et les dépendances tierces
 - Aucun secret (mot de passe maître, fichier clé, contenu du coffre) n'est
   journalisé ni transmis.
 - Chiffrement et déchiffrement 100 % locaux, via la crate `keepass`.
-- Écriture atomique des coffres (fichier temporaire + renommage) avec backup.
+- Écriture atomique des coffres (fichier temporaire + renommage), backup
+  atomique `.bak` de la version précédente et permissions propriétaire `0600`.
+- CSP stricte dans l'application (scripts inline hashés par Tauri, aucun
+  `'unsafe-inline'`).
 - Zéro télémétrie, zéro analytics tiers.
 - Builds de release construits par CI et vérifiables par somme SHA-256.
