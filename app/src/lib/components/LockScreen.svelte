@@ -17,6 +17,7 @@
   let lastVault = $state<string | null>(null);
   let password = $state("");
   let confirm = $state("");
+  let showPassword = $state(false);
   // Fichier clé facultatif (`""` = aucun), combiné au mot de passe s'il y en a un.
   let keyfile = $state("");
   let error = $state("");
@@ -87,7 +88,7 @@
     // « Choisir un autre coffre… » et comme repli de openLast() quand aucun
     // coffre n'est mémorisé.
     // Présélectionner le dernier coffre lui-même (le plugin dialogue le
-    // met en avant dans son dossier), pas seulement son dossier parent.
+    // met en avant dans son dossier), pas seulement le dossier parent.
     const defaultPath = path || localStorage.getItem(LAST_VAULT_KEY) || "";
     const selected = await openDialog({
       title: "Ouvrir un coffre",
@@ -236,270 +237,467 @@
       busy = false;
     }
   }
+
+  function resetToChoose() {
+    mode = "choose";
+    error = "";
+    password = "";
+    confirm = "";
+    keyfile = "";
+    showPassword = false;
+  }
 </script>
 
-<main class="lock grid-bg">
-  <div class="scheme-slot">
-    <SchemeSelect />
-  </div>
-
-  {#if mode === "choose"}
-    <div class="card">
-      <svg class="brand-door" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
-        <defs>
-          <mask id="lock-keyhole" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-            <rect width="64" height="64" fill="#fff" />
-            <circle cx="32" cy="32" r="3.5" fill="#000" />
-            <path d="M30.2 34h3.6l1 7.1a1.3 1.3 0 0 1-1.3 1.5h-2a1.3 1.3 0 0 1-1.3-1.5Z" fill="#000" />
-          </mask>
-        </defs>
-        <path d="M18 50V30a14 14 0 0 1 28 0v20Z" mask="url(#lock-keyhole)" />
-      </svg>
-      <h1>Crypte</h1>
-      <p class="muted tagline">Gestionnaire de mots de passe local, compatible KeePass.</p>
-      <div class="actions">
-        <button class="btn filled" onclick={openLast}>
-          <Icon name="unlock" />Ouvrir un coffre…
-        </button>
-        <button class="btn tonal" onclick={pickNew}>Créer un coffre…</button>
-      </div>
+<main class="lock-screen">
+  <section class="lock-art" aria-label="Crypte">
+    <div class="lock-art__top">
+      <img
+        class="lock-art__logo"
+        src="/logo/crypte-horizontal.svg"
+        width="174"
+        height="58"
+        alt="Crypte"
+      />
+      <SchemeSelect class="lock-art__theme" />
     </div>
-  {:else}
-    <form class="card" onsubmit={submit}>
-      <h1 class="form-title">{mode === "create" ? "Nouveau coffre" : "Coffre verrouillé"}</h1>
-      {#if mode === "open"}
-        <!-- Coffre précédemment ouvert, déjà présélectionné : on l'affiche
-             en évidence pour qu'il soit clair quel fichier va s'ouvrir. -->
-        <p class="prev-label">Coffre précédent</p>
-        <p class="mono vault-name" title={path}>{vaultFileName}</p>
-        <p class="muted mono filepath" title={path}>{path}</p>
-        <button type="button" class="btn text change-vault" onclick={pickExisting}>
-          Choisir un autre coffre…
-        </button>
-      {:else}
-        <p class="muted mono filename" title={path}>{path}</p>
-      {/if}
+    <div class="lock-art__body">
+      <p class="lock-art__eyebrow">Gestionnaire de mots de passe local-first</p>
+      <h2 class="lock-art__title">Vos secrets restent ici.</h2>
+      <p class="lock-art__text">
+        Chiffrés, locaux, sous votre contrôle. Votre coffre est un simple
+        fichier <span class="mono">.kdbx</span> sur cette machine.
+      </p>
+    </div>
+    <ul class="lock-art__points" aria-label="Principes de Crypte">
+      <li><Icon name="shield" class="icon--sm" />Zero-knowledge</li>
+      <li><Icon name="computer" class="icon--sm" />Local-first</li>
+      <li><Icon name="code" class="icon--sm" />Open source</li>
+    </ul>
+  </section>
 
-      {#if error}
-        <div class="error-banner">
-          <Icon name="alert" />
-          <span>{error}</span>
+  <section class="lock-form-pane">
+    {#if mode === "choose"}
+      <div class="lock-form">
+        <span class="lock-form__icon" aria-hidden="true">
+          <Icon name="lock" />
+        </span>
+        <p class="eyebrow">Coffre personnel</p>
+        <h1 class="lock-form__title">Bienvenue dans Crypte</h1>
+        <p class="lock-form__lede">
+          Ouvrez un coffre <span class="mono">.kdbx</span> existant ou créez-en
+          un nouveau. Vos secrets restent sur cette machine.
+        </p>
+        <div class="lock-actions">
+          <button class="btn btn--primary btn--lg btn--full" onclick={openLast}>
+            <Icon name="unlock" class="icon--sm" />Ouvrir un coffre…
+          </button>
+          <button class="btn btn--outlined btn--lg btn--full" onclick={pickNew}>
+            <Icon name="plus" class="icon--sm" />Créer un coffre…
+          </button>
         </div>
-      {/if}
-
-      {#if existingVault}
-        <button
-          type="button"
-          class="btn text change-vault"
-          onclick={openExistingAfterCreateError}
-        >
-          Ouvrir ce coffre existant…
-        </button>
-      {/if}
-
-      <div class="md-field md-field--outlined">
-        <input
-          id="pw"
-          type="password"
-          placeholder=" "
-          autocomplete="current-password"
-          aria-label="Mot de passe maître"
-          bind:value={password}
-          bind:this={pwInput}
-        />
-        <label for="pw"
-          >Mot de passe maître{keyfile ? " (facultatif)" : ""}</label
-        >
+        <div class="demo-note">
+          <Icon name="info" class="icon--sm" />
+          <p>
+            Compatible KeePass : un fichier <span class="mono">.kdbx</span>
+            local, zéro connaissance, aucune donnée envoyée.
+          </p>
+        </div>
       </div>
+    {:else}
+      <form class="lock-form" onsubmit={submit}>
+        <span class="lock-form__icon" aria-hidden="true">
+          <Icon name={mode === "create" ? "add" : "lock"} />
+        </span>
+        <p class="eyebrow">
+          {mode === "create" ? "Nouveau coffre" : "Coffre personnel"}
+        </p>
+        <h1 class="lock-form__title">
+          {mode === "create"
+            ? "Créez votre coffre"
+            : "Déverrouillez votre coffre"}
+        </h1>
+        {#if mode === "open"}
+          <p class="lock-form__lede">
+            Saisissez votre mot de passe maître pour retrouver vos entrées. Il
+            ne quitte jamais cet appareil.
+          </p>
+          <div class="lock-vault-card">
+            <span class="lock-vault-card__icon" aria-hidden="true">
+              <Icon name="lock" class="icon--sm" />
+            </span>
+            <div class="lock-vault-card__text">
+              <span class="lock-vault-card__label">Coffre précédent</span>
+              <strong class="mono vault-name" title={path}
+                >{vaultFileName}</strong
+              >
+              <span class="muted mono filepath" title={path}>{path}</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn--text btn--sm"
+              onclick={pickExisting}
+            >
+              Changer…
+            </button>
+          </div>
+        {:else}
+          <p class="lock-form__lede">
+            Protégez votre coffre par mot de passe, fichier clé, ou les deux.
+          </p>
+          <p class="muted mono filename" title={path}>{path}</p>
+        {/if}
 
-      <!-- Fichier clé : facteur facultatif, combinable avec le mot de passe
-           (un coffre protégé par fichier clé seul n'a pas de mot de passe). -->
-      <div class="keyfile-row">
-        <Icon name="key" />
-        {#if keyfile}
-          <span class="keyfile-name mono" title={keyfile}>{keyfileName}</span>
+        {#if error}
+          <div class="error-banner" role="alert">
+            <Icon name="alert" class="icon--sm" />
+            <span>{error}</span>
+          </div>
+        {/if}
+
+        {#if existingVault}
           <button
             type="button"
-            class="btn text compact"
-            onclick={() => (keyfile = "")}
+            class="btn btn--text btn--sm open-existing"
+            onclick={openExistingAfterCreateError}
           >
-            Retirer
-          </button>
-        {:else}
-          <span class="keyfile-empty">Aucun fichier clé</span>
-          <button type="button" class="btn text compact" onclick={pickKeyFile}>
-            Choisir…
+            Ouvrir ce coffre existant…
           </button>
         {/if}
-      </div>
-      {#if mode === "create"}
-        <button
-          type="button"
-          class="btn text compact keyfile-generate"
-          onclick={createKeyFile}
-        >
-          Générer un fichier clé…
-        </button>
-      {/if}
 
-      {#if mode === "create"}
-        <div class="md-field md-field--outlined">
-          <input
-            id="pw2"
-            type="password"
-            placeholder=" "
-            autocomplete="new-password"
-            aria-label="Confirmation"
-            bind:value={confirm}
-          />
-          <label for="pw2"
-            >Confirmation{password
-              ? ""
-              : keyfile
-                ? " (facultatif)"
-                : ""}</label
+        <div class="field">
+          <label for="pw"
+            >Mot de passe maître{keyfile ? " (facultatif)" : ""}</label
           >
+          <div class="input-affix input-affix--single">
+            <input
+              id="pw"
+              type={showPassword ? "text" : "password"}
+              placeholder="Votre mot de passe maître"
+              autocomplete="current-password"
+              bind:value={password}
+              bind:this={pwInput}
+            />
+            <div class="input-affix__actions">
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label={showPassword
+                  ? "Masquer le mot de passe"
+                  : "Afficher le mot de passe"}
+                title={showPassword ? "Masquer" : "Afficher"}
+                aria-pressed={showPassword}
+                onclick={() => (showPassword = !showPassword)}
+              >
+                <Icon
+                  name={showPassword ? "eye-off" : "eye"}
+                  class="icon--sm"
+                />
+              </button>
+            </div>
+          </div>
         </div>
-      {/if}
 
-      <div class="actions">
-        <button
-          type="button"
-          class="btn text"
-          onclick={() => {
-            mode = "choose";
-            error = "";
-            password = "";
-            confirm = "";
-            keyfile = "";
-          }}
-        >
-          ← Retour
-        </button>
-        <button class="btn filled" type="submit" disabled={busy}>
-          {busy ? "…" : mode === "create" ? "Créer et ouvrir" : "Déverrouiller"}
-        </button>
-      </div>
-    </form>
-  {/if}
+        <!-- Fichier clé : facteur facultatif, combinable avec le mot de passe
+             (un coffre protégé par fichier clé seul n'a pas de mot de passe). -->
+        <div class="keyfile-row">
+          <span class="keyfile-row__icon" aria-hidden="true">
+            <Icon name="key" class="icon--sm" />
+          </span>
+          {#if keyfile}
+            <span class="keyfile-name mono" title={keyfile}>{keyfileName}</span>
+            <button
+              type="button"
+              class="btn btn--text btn--sm"
+              onclick={() => (keyfile = "")}
+            >
+              Retirer
+            </button>
+          {:else}
+            <span class="keyfile-empty">Aucun fichier clé</span>
+            <button type="button" class="btn btn--text btn--sm" onclick={pickKeyFile}>
+              Choisir…
+            </button>
+          {/if}
+        </div>
+        {#if mode === "create"}
+          <button
+            type="button"
+            class="btn btn--text btn--sm keyfile-generate"
+            onclick={createKeyFile}
+          >
+            <Icon name="key" class="icon--sm" />Générer un fichier clé…
+          </button>
+        {/if}
+
+        {#if mode === "create"}
+          <div class="field">
+            <label for="pw2"
+              >Confirmation{password
+                ? ""
+                : keyfile
+                  ? " (facultatif)"
+                  : ""}</label
+            >
+            <input
+              id="pw2"
+              type={showPassword ? "text" : "password"}
+              placeholder="Confirmez le mot de passe"
+              autocomplete="new-password"
+              bind:value={confirm}
+            />
+          </div>
+        {/if}
+
+        <div class="lock-actions lock-actions--row">
+          <button
+            type="button"
+            class="btn btn--text"
+            onclick={resetToChoose}
+          >
+            ← Retour
+          </button>
+          <button class="btn btn--primary btn--lg" type="submit" disabled={busy}>
+            {busy ? "…" : mode === "create" ? "Créer et ouvrir" : "Déverrouiller"}
+          </button>
+        </div>
+      </form>
+    {/if}
+  </section>
 </main>
 
 <style>
-  .lock {
-    min-height: 100vh;
+  .lock-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    overflow-y: auto;
+    background: var(--app-list);
+  }
+
+  .lock-art {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 36px;
+    min-height: 100%;
+    padding: clamp(24px, 4vw, 44px);
+    background: var(--app-hero);
+    color: var(--app-hero-ink);
+  }
+
+  .lock-art__top {
     display: flex;
     align-items: center;
-    justify-content: center;
-    overflow-y: auto;
-    padding: var(--space-6);
-    background-color: var(--md-sys-color-surface-container-low);
+    justify-content: space-between;
+    gap: 16px;
   }
 
-  .scheme-slot {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
+  .lock-art__logo {
+    width: 174px;
+    height: auto;
+    border-radius: 14px;
+    box-shadow: 0 8px 24px rgb(4 14 40 / 0.22);
   }
 
-  .card {
-    width: min(440px, 92vw);
-    padding: 28px;
-    text-align: center;
-    border-radius: var(--md-sys-shape-corner-extra-large);
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface);
-    box-shadow: var(--md-sys-elevation-level3);
-    --field-label-bg: var(--md-sys-color-surface-container-high);
+  .lock-art :global(.lock-art__theme) {
+    color: var(--app-hero-ink);
+    background: color-mix(in srgb, #ffffff 10%, transparent);
   }
 
-  .brand-door {
-    fill: var(--md-sys-color-primary);
-    margin: 4px auto 14px;
+  .lock-art :global(.lock-art__theme:hover) {
+    background: color-mix(in srgb, #ffffff 18%, transparent);
+    color: #ffffff;
   }
 
-  h1 {
-    margin: 0 0 8px;
-    font-size: 28px;
-    font-weight: 500;
-    line-height: 1.25;
+  .lock-art__body {
+    display: grid;
+    gap: 14px;
+    max-width: 460px;
   }
 
-  .form-title {
-    font-size: 24px;
-    text-align: left;
-    margin-bottom: 6px;
-  }
-
-  .tagline {
-    margin: 0 0 24px;
-    font-size: 14px;
-    line-height: 1.5;
-  }
-
-  .filename {
-    font-size: 12px;
-    word-break: break-all;
-    margin: 0 0 20px;
-    text-align: left;
-  }
-
-  .prev-label {
-    margin: 0 0 2px;
+  .lock-art__eyebrow {
+    color: var(--app-hero-muted);
     font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-weight: 700;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
-    color: var(--md-sys-color-primary);
-    text-align: left;
+  }
+
+  .lock-art__title {
+    font-size: clamp(38px, 5vw, 64px);
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    line-height: 1.02;
+  }
+
+  .lock-art__text {
+    color: var(--app-hero-muted);
+    font-size: clamp(14px, 1.4vw, 16px);
+    line-height: 1.65;
+  }
+
+  .lock-art__text .mono {
+    color: var(--app-hero-accent);
+  }
+
+  .lock-art__points {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .lock-art__points li {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--app-hero-line);
+    border-radius: 999px;
+    color: var(--app-hero-ink);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .lock-art__points :global(.icon) {
+    color: var(--app-hero-accent);
+  }
+
+  .lock-form-pane {
+    display: grid;
+    place-items: center;
+    min-height: 100%;
+    padding: 32px clamp(20px, 5vw, 64px);
+  }
+
+  .lock-form {
+    display: grid;
+    gap: 14px;
+    width: min(420px, 100%);
+  }
+
+  .lock-form__icon {
+    display: grid;
+    width: 56px;
+    height: 56px;
+    place-items: center;
+    margin-bottom: 6px;
+    border-radius: 18px;
+    background: var(--md-sys-color-primary-container);
+    color: var(--on-primary-container);
+  }
+
+  .lock-form__title {
+    font-size: clamp(28px, 3.4vw, 38px);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+  }
+
+  .lock-form__lede {
+    margin-bottom: 6px;
+    color: var(--on-surface-variant);
+    font-size: 14px;
+    line-height: 1.65;
+  }
+
+  .lock-actions {
+    display: grid;
+    gap: 10px;
+    margin-top: 4px;
+  }
+
+  .lock-actions--row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+  }
+
+  .lock-vault-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface-container-low);
+  }
+
+  .lock-vault-card__icon {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--md-sys-color-primary-container);
+    color: var(--on-primary-container);
+  }
+
+  .lock-vault-card__text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    line-height: 1.3;
+  }
+
+  .lock-vault-card__label {
+    color: var(--on-surface-variant);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
   .vault-name {
-    margin: 0 0 2px;
-    font-size: 17px;
+    overflow: hidden;
+    font-size: 13px;
     font-weight: 600;
-    word-break: break-all;
-    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .filepath {
-    margin: 0 0 4px;
+    overflow: hidden;
     font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .filename {
+    margin-top: -6px;
+    font-size: 11.5px;
     word-break: break-all;
-    text-align: left;
   }
 
-  .change-vault {
-    display: flex;
-    justify-content: flex-start;
-    margin: 0 0 14px -12px; /* compense le padding horizontal de .btn.text */
+  .open-existing {
+    justify-self: start;
+    margin-top: -8px;
   }
-
-  .error-banner {
-    margin-bottom: 16px;
-    text-align: left;
-  }
-
-  .card .md-field {
-    margin-bottom: 14px;
-    text-align: left;
-  }
-
-  /* -- Fichier clé ---------------------------------------------------------- */
 
   .keyfile-row {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    margin: 0 0 4px;
-    padding: 0 2px 0 4px;
-    border-radius: var(--md-sys-shape-corner-small);
-    color: var(--md-sys-color-on-surface-variant);
+    gap: 8px;
+    min-height: 48px;
+    padding: 4px 6px 4px 12px;
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface-container-low);
+    color: var(--on-surface-variant);
     font-size: 13px;
   }
 
-  .keyfile-row :global(.icon) {
-    font-size: 18px;
+  .keyfile-row__icon {
+    display: inline-grid;
+    place-items: center;
     color: var(--md-sys-color-primary);
   }
 
@@ -507,54 +705,99 @@
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
+    color: var(--on-surface);
     text-overflow: ellipsis;
     white-space: nowrap;
-    text-align: left;
-    color: var(--md-sys-color-on-surface);
   }
 
   .keyfile-empty {
     flex: 1 1 auto;
-    text-align: left;
+    min-width: 0;
   }
 
   .keyfile-generate {
-    align-self: flex-start;
-    margin: -4px 0 10px -12px; /* aligne le bouton texte sur le bord du champ */
+    justify-self: start;
+    margin-top: -8px;
   }
 
-  .actions {
+  .demo-note {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    justify-content: flex-end;
-    margin-top: 20px;
+    align-items: flex-start;
+    gap: 9px;
+    margin-top: 4px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    font-size: 12.5px;
+    line-height: 1.55;
   }
 
-  .actions .btn {
-    flex: 0 1 auto;
+  .demo-note :global(.icon) {
+    margin-top: 1px;
+    color: var(--md-sys-color-secondary);
   }
 
-  @media (max-width: 480px) {
-    .lock {
-      padding: 16px;
+  .demo-note .mono {
+    font-size: 12px;
+  }
+
+  @media (max-width: 767px) {
+    .lock-screen {
+      display: block;
     }
 
-    .card {
-      padding: 20px;
+    .lock-art {
+      min-height: 0;
+      gap: 22px;
+      padding: 18px 18px 24px;
     }
 
-    h1 {
-      font-size: 24px;
+    .lock-art__logo {
+      width: 140px;
+      border-radius: 11px;
     }
 
-    .scheme-slot {
-      top: 8px;
-      right: 8px;
+    .lock-art__body {
+      gap: 8px;
     }
 
-    .actions .btn {
-      flex: 1 1 100%;
+    .lock-art__title {
+      font-size: 32px;
+    }
+
+    .lock-art__text {
+      display: none;
+    }
+
+    .lock-art__points {
+      gap: 6px;
+    }
+
+    .lock-art__points li {
+      min-height: 32px;
+      padding: 0 10px;
+      font-size: 11px;
+    }
+
+    .lock-form-pane {
+      min-height: 0;
+      padding: 28px 18px 32px;
+      place-items: start center;
+    }
+
+    .lock-form__icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 15px;
+    }
+
+    .lock-form__title {
+      font-size: 27px;
+    }
+
+    .lock-actions--row .btn--primary {
+      flex: 1;
     }
   }
 </style>

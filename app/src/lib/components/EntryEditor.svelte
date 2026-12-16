@@ -25,6 +25,9 @@
   let draft = $state<EntryDraft>({ ...initial });
   let error = $state("");
   let busy = $state(false);
+  let showPassword = $state(false);
+
+  const isNew = $derived(title.toLowerCase().includes("nouvelle"));
 
   // Générateur
   let showGen = $state(false);
@@ -78,98 +81,199 @@
   onclick={(e) => e.target === e.currentTarget && onClose()}
   tabindex="-1"
 >
-  <form class="modal panel" onsubmit={submit}>
-    <h3>{title}</h3>
-
-    {#if error}
-      <div class="error-banner form-error">
-        <Icon name="alert" />
-        <span>{error}</span>
+  <form class="dialog" onsubmit={submit}>
+    <div class="dialog__head">
+      <div class="dialog__title">
+        <p class="eyebrow">Coffre personnel</p>
+        <h2>{title}</h2>
+        <p>
+          {isNew
+            ? "Ajoutez un identifiant et un mot de passe à votre coffre."
+            : "Mettez à jour les informations de cette entrée."}
+        </p>
       </div>
-    {/if}
-
-    <div class="md-field md-field--outlined">
-      <!-- svelte-ignore a11y_autofocus -->
-      <input id="f-title" placeholder=" " bind:value={draft.title} autofocus />
-      <label for="f-title">Titre *</label>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Fermer"
+        title="Fermer"
+        onclick={onClose}
+      >
+        <Icon name="x" />
+      </button>
     </div>
 
-    <div class="md-field md-field--outlined">
-      <input id="f-group" placeholder=" " bind:value={group} />
-      <label for="f-group">Groupe (chemin, ex. Internet/GitHub)</label>
-    </div>
+    <div class="dialog__body">
+      {#if error}
+        <div class="error-banner" role="alert">
+          <Icon name="alert" class="icon--sm" />
+          <span>{error}</span>
+        </div>
+      {/if}
 
-    <div class="md-field md-field--outlined">
-      <input id="f-user" placeholder=" " bind:value={draft.username} />
-      <label for="f-user">Identifiant</label>
-    </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="f-title">Nom de l’entrée <span class="req">*</span></label>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            id="f-title"
+            type="text"
+            placeholder="Ex. GitHub"
+            bind:value={draft.title}
+            autofocus
+          />
+        </div>
 
-    <div class="md-field md-field--outlined pw-field">
-      <input id="f-pw" placeholder=" " bind:value={draft.password} />
-      <label for="f-pw">Mot de passe</label>
-      <span class="trailing">
-        <button
-          type="button"
-          class="icon-btn small"
-          title="Générateur de mots de passe"
-          aria-label="Générateur de mots de passe"
-          aria-expanded={showGen}
-          onclick={() => (showGen = !showGen)}
-        >
-          <Icon name="settings" />
-        </button>
-      </span>
-    </div>
+        <div class="field">
+          <label for="f-group">Groupe</label>
+          <input
+            id="f-group"
+            type="text"
+            placeholder="Ex. Internet/GitHub"
+            bind:value={group}
+          />
+        </div>
 
-    {#if showGen}
-      <div class="gen">
-        <div class="gen-options">
-          <div class="len">
-            <label class="len-label" for="f-len">Longueur : {options.length}</label>
+        <div class="field">
+          <label for="f-user">Identifiant</label>
+          <input
+            id="f-user"
+            type="text"
+            placeholder="Ex. camille@crypte.dev"
+            bind:value={draft.username}
+          />
+        </div>
+
+        <div class="field">
+          <label for="f-pw">Mot de passe</label>
+          <div class="input-affix">
             <input
-              id="f-len"
-              class="md-slider"
-              type="range"
-              min="8"
-              max="64"
-              bind:value={options.length}
+              id="f-pw"
+              type={showPassword ? "text" : "password"}
+              placeholder="Saisir ou générer"
+              autocomplete="new-password"
+              bind:value={draft.password}
             />
-          </div>
-          <div class="checks">
-            <label class="md-check"><input type="checkbox" bind:checked={options.lower} /><span class="box"><Icon name="check" fill /></span>a-z</label>
-            <label class="md-check"><input type="checkbox" bind:checked={options.upper} /><span class="box"><Icon name="check" fill /></span>A-Z</label>
-            <label class="md-check"><input type="checkbox" bind:checked={options.digits} /><span class="box"><Icon name="check" fill /></span>0-9</label>
-            <label class="md-check"><input type="checkbox" bind:checked={options.symbols} /><span class="box"><Icon name="check" fill /></span>!@#</label>
-          </div>
-          <div>
-            <button type="button" class="btn tonal compact" onclick={gen}>
-              <Icon name="key" />Générer
-            </button>
+            <div class="input-affix__actions">
+              <button
+                type="button"
+                class="icon-btn"
+                title={showPassword
+                  ? "Masquer le mot de passe"
+                  : "Afficher le mot de passe"}
+                aria-label={showPassword
+                  ? "Masquer le mot de passe"
+                  : "Afficher le mot de passe"}
+                aria-pressed={showPassword}
+                onclick={() => (showPassword = !showPassword)}
+              >
+                <Icon
+                  name={showPassword ? "eye-off" : "eye"}
+                  class="icon--sm"
+                />
+              </button>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Générateur de mots de passe"
+                aria-label="Générateur de mots de passe"
+                aria-expanded={showGen}
+                onclick={() => (showGen = !showGen)}
+              >
+                <Icon name="key" class="icon--sm" />
+              </button>
+            </div>
           </div>
         </div>
-        {#if generated}
-          <div class="gen-result">
-            <code>{generated}</code>
-            <button type="button" class="btn text compact" onclick={useGenerated}>Utiliser</button>
-            <button type="button" class="btn outlined compact" onclick={() => copyWithAutoClear(generated)}>Copier</button>
+
+        {#if showGen}
+          <div class="gen field--full">
+            <div class="gen-options">
+              <div class="len">
+                <label class="len-label" for="f-len"
+                  >Longueur : {options.length}</label
+                >
+                <input
+                  id="f-len"
+                  class="md-slider"
+                  type="range"
+                  min="8"
+                  max="64"
+                  bind:value={options.length}
+                />
+              </div>
+              <div class="checks">
+                <label class="md-check"
+                  ><input type="checkbox" bind:checked={options.lower} /><span
+                    class="box"><Icon name="check" fill /></span>a-z</label
+                >
+                <label class="md-check"
+                  ><input type="checkbox" bind:checked={options.upper} /><span
+                    class="box"><Icon name="check" fill /></span>A-Z</label
+                >
+                <label class="md-check"
+                  ><input type="checkbox" bind:checked={options.digits} /><span
+                    class="box"><Icon name="check" fill /></span>0-9</label
+                >
+                <label class="md-check"
+                  ><input
+                    type="checkbox"
+                    bind:checked={options.symbols}
+                  /><span class="box"><Icon name="check" fill /></span>!@#</label
+                >
+              </div>
+              <div>
+                <button type="button" class="btn btn--tonal btn--sm" onclick={gen}>
+                  <Icon name="key" class="icon--sm" />Générer
+                </button>
+              </div>
+            </div>
+            {#if generated}
+              <div class="gen-result">
+                <code>{generated}</code>
+                <button
+                  type="button"
+                  class="btn btn--text btn--sm"
+                  onclick={useGenerated}>Utiliser</button
+                >
+                <button
+                  type="button"
+                  class="btn btn--outlined btn--sm"
+                  onclick={() => copyWithAutoClear(generated)}>Copier</button
+                >
+              </div>
+            {/if}
           </div>
         {/if}
+
+        <div class="field field--full">
+          <label for="f-url">Site web</label>
+          <input
+            id="f-url"
+            type="text"
+            inputmode="url"
+            placeholder="https://exemple.fr"
+            bind:value={draft.url}
+          />
+        </div>
+
+        <div class="field field--full">
+          <label for="f-notes">Notes</label>
+          <textarea
+            id="f-notes"
+            rows="3"
+            placeholder="Une précision utile pour retrouver cette entrée plus tard."
+            bind:value={draft.notes}
+          ></textarea>
+        </div>
       </div>
-    {/if}
-
-    <div class="md-field md-field--outlined">
-      <input id="f-url" placeholder=" " bind:value={draft.url} />
-      <label for="f-url">URL</label>
     </div>
 
-    <div class="md-field md-field--outlined">
-      <textarea id="f-notes" placeholder=" " rows="4" bind:value={draft.notes}></textarea>
-      <label for="f-notes">Notes</label>
-    </div>
-
-    <div class="actions">
-      <button type="button" class="btn text" onclick={onClose}>Annuler</button>
-      <button class="btn filled" type="submit" disabled={busy}>
+    <div class="dialog__actions">
+      <button type="button" class="btn btn--text" onclick={onClose}>
+        Annuler
+      </button>
+      <button class="btn btn--primary" type="submit" disabled={busy}>
         {busy ? "…" : "Enregistrer"}
       </button>
     </div>
@@ -177,44 +281,26 @@
 </div>
 
 <style>
-  h3 {
-    margin: 0 0 20px;
-    font-size: 24px;
-    font-weight: 500;
-    line-height: 1.25;
-  }
-
-  .form-error {
-    margin-bottom: 16px;
-  }
-
-  .modal .md-field {
-    margin-bottom: 14px;
-  }
-
-  .pw-field input {
-    padding-right: 52px;
-  }
-
   .gen {
-    margin: -2px 0 14px;
+    display: grid;
+    gap: 12px;
     padding: 14px;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    border-radius: var(--md-sys-shape-corner-small);
-    background: var(--md-sys-color-surface-container-lowest);
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface-container-low);
   }
 
   .gen-options {
-    display: flex;
-    flex-direction: column;
+    display: grid;
     gap: 10px;
   }
 
   .len-label {
     display: block;
     margin-bottom: 2px;
-    color: var(--md-sys-color-on-surface-variant);
+    color: var(--on-surface-variant);
     font-size: 12px;
+    font-weight: 600;
   }
 
   .checks {
@@ -228,44 +314,19 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin-top: 12px;
   }
 
   .gen-result code {
     flex: 1 1 180px;
     min-width: 0;
-    padding: 8px 10px;
+    padding: 10px 12px;
     overflow-x: auto;
-    border-radius: var(--md-sys-shape-corner-extra-small);
-    background: var(--md-sys-color-surface-container-highest);
-    color: var(--md-sys-color-on-surface);
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-sm);
+    background: var(--app-card);
+    color: var(--on-surface);
     font-family: var(--font-mono);
     font-size: 13px;
     white-space: nowrap;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 24px;
-  }
-
-  @media (max-width: 560px) {
-    .modal {
-      padding: 16px;
-    }
-
-    h3 {
-      font-size: 20px;
-      margin-bottom: 14px;
-    }
-  }
-
-  @media (max-height: 560px) {
-    .modal {
-      max-height: 94vh;
-    }
   }
 </style>

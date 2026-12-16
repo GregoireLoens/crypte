@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { EntryInfo } from "$lib/types";
+  import { domainFromUrl, initials, toneFor } from "$lib/format";
   import Icon from "./Icon.svelte";
 
   let {
@@ -18,185 +19,229 @@
   }
 </script>
 
-<nav class="app-items">
+<nav class="entry-list" aria-label="Entrées du coffre">
   {#if entries.length === 0}
     <div class="empty-state">
-      <Icon name="info" />
-      <div>
-        <strong>Aucune entrée</strong>
-        <span>Créez-en une nouvelle pour commencer.</span>
-      </div>
+      <span class="empty-state__icon" aria-hidden="true">
+        <Icon name="key" class="icon--lg" />
+      </span>
+      <strong>Aucune entrée</strong>
+      <span>Créez-en une nouvelle pour commencer.</span>
     </div>
   {/if}
-  {#each entries as entry, i (entry.uuid)}
+  {#each entries as entry (entry.uuid)}
     <button
-      class="app-item"
-      class:active={entry.uuid === selected}
+      class="entry-item"
+      class:is-selected={entry.uuid === selected}
+      type="button"
+      aria-pressed={entry.uuid === selected}
       draggable={true}
       title="Glisser vers un dossier pour déplacer"
       ondragstart={(e) => onDragStart(e, entry.uuid)}
       onclick={() => onselect(entry.uuid)}
     >
-      <span class="av av-{i % 4}" aria-hidden="true">
-        {(entry.title.trim().charAt(0) || "?").toUpperCase()}
+      <span
+        class="entry-badge tone-{toneFor(entry.uuid || entry.title)}"
+        aria-hidden="true">{initials(entry.title)}</span
+      >
+      <span class="entry-main">
+        <span class="entry-name">{entry.title || "(sans titre)"}</span>
+        <span class="entry-username"
+          >{entry.username || entry.group || "Identifiant non renseigné"}</span
+        >
       </span>
-      <span class="copy">
-        <b>{entry.title || "(sans titre)"}</b>
-        <small>{entry.username || entry.group || " "}</small>
+      <span class="entry-side">
+        <span class="entry-domain"
+          >{domainFromUrl(entry.url) || entry.group || ""}</span
+        >
       </span>
-      {#if entry.group}
-        <span class="tag">{(entry.group.split("/").pop() ?? "").toUpperCase()}</span>
-      {:else}
-        <Icon name="chevron-right" class="flag" />
-      {/if}
     </button>
   {/each}
 </nav>
 
 <style>
-  .app-items {
+  .entry-list {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    flex: 1;
+    min-height: 0;
+    padding: 2px 10px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--app-border) transparent;
+  }
+
+  .entry-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 66px;
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    color: var(--on-surface);
+    text-align: left;
+    cursor: grab;
+    transition:
+      background-color 0.15s var(--ease),
+      color 0.15s var(--ease);
+  }
+
+  .entry-item:hover {
+    background: var(--app-hover);
+  }
+
+  .entry-item:active {
+    background: var(--app-pressed);
+    cursor: grabbing;
+  }
+
+  .entry-item.is-selected {
+    background: var(--md-sys-color-primary-container);
+    color: var(--on-primary-container);
+  }
+
+  .entry-item.is-selected:hover {
+    background: var(--md-sys-color-primary-container);
+  }
+
+  .entry-badge {
+    display: inline-grid;
+    width: 42px;
+    height: 42px;
+    flex: none;
+    place-items: center;
+    border-radius: 13px;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    line-height: 1;
+  }
+
+  .entry-item.is-selected .entry-badge {
+    box-shadow: 0 0 0 2px var(--app-list);
+  }
+
+  .entry-main {
     display: flex;
     flex: 1;
     flex-direction: column;
     gap: 2px;
-    min-height: 0;
-    overflow-y: auto;
-  }
-
-  .app-item {
-    display: grid;
-    grid-template-columns: 38px minmax(0, 1fr) auto;
-    gap: 10px;
-    align-items: center;
-    padding: 10px 10px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--md-sys-color-on-surface);
-    text-align: left;
-    cursor: grab;
-    transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
-  }
-
-  .app-item:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
-  }
-
-  .app-item:active {
-    cursor: grabbing;
-  }
-
-  .app-item.active {
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-  }
-
-  .av {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .av-0 {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-  }
-
-  .av-1 {
-    background: var(--md-sys-color-secondary-container);
-    color: var(--md-sys-color-on-secondary-container);
-  }
-
-  .av-2 {
-    background: var(--md-sys-color-tertiary-container);
-    color: var(--md-sys-color-on-tertiary-container);
-  }
-
-  .av-3 {
-    background: var(--md-sys-color-surface-container-highest);
-    color: var(--md-sys-color-on-surface);
-  }
-
-  .app-item.active .av {
-    background: var(--md-sys-color-surface-container-lowest);
-    color: var(--md-sys-color-primary);
-  }
-
-  .copy {
     min-width: 0;
   }
 
-  .copy b {
+  .entry-name {
     display: block;
     overflow: hidden;
-    font-size: 13px;
-    font-weight: 500;
-    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.3;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .copy small {
+  .entry-username {
     display: block;
     overflow: hidden;
-    font-size: 11px;
-    opacity: 0.75;
-    white-space: nowrap;
+    color: var(--on-surface-variant);
+    font-size: 12px;
+    line-height: 1.35;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .tag {
-    max-width: 96px;
-    padding: 3px 8px;
+  .entry-item.is-selected .entry-username {
+    color: var(--on-primary-container);
+    opacity: 0.82;
+  }
+
+  .entry-side {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    max-width: 120px;
+  }
+
+  .entry-domain {
+    display: block;
+    max-width: 120px;
     overflow: hidden;
-    border-radius: 999px;
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface-variant);
-    font-size: 10px;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    white-space: nowrap;
+    color: var(--on-surface-variant);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.3;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .app-item.active .tag {
-    background: var(--md-sys-color-surface-container-lowest);
-    color: var(--md-sys-color-primary);
-  }
-
-  .app-item :global(.flag) {
-    font-size: 16px;
-    color: var(--md-sys-color-on-surface-variant);
+  .entry-item.is-selected .entry-domain {
+    color: var(--on-primary-container);
+    opacity: 0.78;
   }
 
   .empty-state {
     display: flex;
+    flex: 1;
+    flex-direction: column;
     align-items: center;
-    gap: 12px;
-    margin: 8px 4px;
-    padding: 14px;
-    border: 1px dashed var(--md-sys-color-outline-variant);
-    border-radius: var(--md-sys-shape-corner-small);
-    color: var(--md-sys-color-on-surface-variant);
+    justify-content: center;
+    gap: 8px;
+    padding: 32px 24px 56px;
+    color: var(--on-surface-variant);
+    text-align: center;
   }
 
-  .empty-state :global(.icon) {
-    font-size: 22px;
+  .empty-state__icon {
+    display: grid;
+    width: 56px;
+    height: 56px;
+    place-items: center;
+    margin-bottom: 4px;
+    border-radius: 18px;
+    background: var(--md-sys-color-primary-container);
+    color: var(--on-primary-container);
   }
 
   .empty-state strong {
-    display: block;
-    color: var(--md-sys-color-on-surface);
-    font-size: 13px;
-    font-weight: 500;
+    color: var(--on-surface);
+    font-size: 15px;
+    font-weight: 700;
   }
 
-  .empty-state span {
-    display: block;
-    margin-top: 2px;
-    font-size: 12px;
+  .empty-state span:last-child {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 1240px) {
+    .entry-side {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1080px) {
+    .entry-side {
+      display: flex;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .entry-list {
+      padding: 2px 8px 14px;
+    }
+
+    .entry-item {
+      min-height: 72px;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .entry-domain {
+      display: none;
+    }
   }
 </style>

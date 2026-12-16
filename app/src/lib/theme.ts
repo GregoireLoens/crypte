@@ -27,6 +27,8 @@ const LEGACY_MAP: Record<string, string> = {
   nocturne: "encre",
 };
 
+export const SCHEME_EVENT = "crypte-scheme-change";
+
 function isScheme(id: string | null | undefined): id is string {
   return id !== null && SCHEMES.some((s) => s.id === id);
 }
@@ -65,4 +67,7 @@ function applyScheme(id: string): void {
   root.dataset.scheme = scheme.id;
   root.dataset.mode = scheme.mode;
   localStorage.setItem(KEY, scheme.id);
+  window.dispatchEvent(
+    new CustomEvent(SCHEME_EVENT, { detail: scheme.id }),
+  );
 }

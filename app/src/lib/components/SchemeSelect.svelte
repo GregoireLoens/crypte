@@ -1,21 +1,32 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
-  import { SCHEMES, currentScheme, setScheme } from "$lib/theme";
+  import { SCHEME_EVENT, currentScheme, setScheme } from "$lib/theme";
+
+  let { class: cls = "" }: { class?: string } = $props();
 
   let scheme = $state(currentScheme());
+  const isDark = $derived(scheme === "encre");
 
-  function onChange(event: Event) {
-    scheme = (event.target as HTMLSelectElement).value;
-    setScheme(scheme);
+  function toggle() {
+    const next = isDark ? "calcaire" : "encre";
+    scheme = next;
+    setScheme(next);
   }
+
+  onMount(() => {
+    const sync = () => (scheme = currentScheme());
+    window.addEventListener(SCHEME_EVENT, sync);
+    return () => window.removeEventListener(SCHEME_EVENT, sync);
+  });
 </script>
 
-<label class="scheme-control">
-  <span class="scheme-dot" aria-hidden="true"></span>
-  <select aria-label="Schéma de couleur" value={scheme} onchange={onChange}>
-    {#each SCHEMES as s (s.id)}
-      <option value={s.id}>{s.label}</option>
-    {/each}
-  </select>
-  <Icon name="chevron" />
-</label>
+<button
+  type="button"
+  class="icon-btn scheme-toggle {cls}"
+  onclick={toggle}
+  aria-label={isDark ? "Passer en thème clair" : "Passer en thème sombre"}
+  title={isDark ? "Passer en thème clair" : "Passer en thème sombre"}
+>
+  <Icon name={isDark ? "light_mode" : "dark_mode"} class="icon--sm" />
+</button>
