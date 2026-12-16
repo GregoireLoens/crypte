@@ -108,7 +108,7 @@ Règles complémentaires :
 ## 7. Design system (OpenDesign)
 
 Les tokens et logos viennent du projet OpenDesign **« crypte design »**
-(système tonal slate-blue, schémas `calcaire` clair / `encre` sombre) :
+(système tonal vivid : cobalt/cyan/violet, schémas `calcaire` clair / `encre` sombre) :
 
 - `app/src/lib/design/tokens.css` est une **copie** de `assets/tokens.css` du
   projet OpenDesign ; seules adaptations autorisées : commentaire d'en-tête et
