@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+use crypte_bridge::PairingInfo;
 use crypte_core::audit::{audit, AuditReport};
 use crypte_core::generator::{generate_password, PasswordOptions};
 use crypte_core::keyfile::{generate_keyfile, KeyFile};
@@ -19,15 +20,25 @@ use crypte_core::transfer::{
     ImportReport,
 };
 use crypte_core::vault::{
-    Credentials, EntryDetails, EntryDraft, EntryInfo, GroupInfo, TotpStatus, Vault,
+    BackupInfo, Credentials, EntryDetails, EntryDraft, EntryInfo, GroupInfo, TotpStatus, Vault,
 };
 
+mod browser_ipc;
+
 type CmdResult<T> = std::result::Result<T, String>;
+
+/// Pont navigateur : appairages persistés et demandes en attente de l'UI.
+#[derive(Default)]
+pub struct BridgeState {
+    pairings: crypte_bridge::PairingStore,
+    pending_pair: std::collections::HashMap<String, std::sync::mpsc::Sender<bool>>,
+}
 
 /// État de l'application : un coffre ouvert, ou rien.
 #[derive(Default)]
 pub struct AppState {
     vault: Mutex<Option<Vault>>,
+    bridge: Mutex<BridgeState>,
 }
 
 /// Statut du coffre courant, exposé à l'UI.
@@ -381,18 +392,22 @@ fn vault_status(state: State<'_, AppState>) -> CmdResult<Option<VaultStatus>> {
 }
 
 /// Change le mot de passe maître et/ou le fichier clé (re-chiffrement atomique).
+///
+/// `delete_snapshots` : supprime aussi les instantanés `.bak` horodatés
+/// (sinon ils sont conservés, ouvrables avec l'ancien facteur).
 #[tauri::command]
 fn vault_rekey(
     app: AppHandle,
     state: State<'_, AppState>,
     password: String,
     keyfile: Option<String>,
+    delete_snapshots: bool,
 ) -> CmdResult<VaultStatus> {
     let credentials = build_credentials(&password, keyfile.as_deref())?;
     let mut guard = state.vault.lock().map_err(to_string)?;
     let vault = guard.as_mut().ok_or("coffre non ouvert")?;
     vault
-        .rekey(credentials)
+        .rekey_with_options(credentials, delete_snapshots)
         .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
     let status = status_of(vault);
     drop(guard);
@@ -400,7 +415,7 @@ fn vault_rekey(
     Ok(status)
 }
 
-/// Restaure le coffre depuis sa sauvegarde `.bak`.
+/// Restaure le coffre depuis sa sauvegarde `.bak` roulante.
 #[tauri::command]
 fn vault_restore_backup(state: State<'_, AppState>) -> CmdResult<VaultStatus> {
     with_vault(state, |vault| {
@@ -408,6 +423,50 @@ fn vault_restore_backup(state: State<'_, AppState>) -> CmdResult<VaultStatus> {
             .restore_backup()
             .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
         Ok(status_of(vault))
+    })
+}
+
+/// Crée un instantané `.bak` horodaté du coffre (enregistre d'abord les
+/// modifications en attente pour que l'instantané corresponde à l'état affiché).
+#[tauri::command]
+fn vault_backup_create(state: State<'_, AppState>) -> CmdResult<BackupInfo> {
+    with_vault(state, |vault| {
+        if vault.is_dirty() {
+            vault
+                .save()
+                .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+        }
+        vault
+            .create_backup()
+            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))
+    })
+}
+
+/// Liste les instantanés `.bak` horodatés du coffre courant.
+#[tauri::command]
+fn vault_backup_list(state: State<'_, AppState>) -> CmdResult<Vec<BackupInfo>> {
+    with_vault(state, |vault| Ok(vault.list_backups()))
+}
+
+/// Restaure un instantané `.bak` horodaté (instantané de sécurité créé avant).
+#[tauri::command]
+fn vault_backup_restore(state: State<'_, AppState>, name: String) -> CmdResult<VaultStatus> {
+    with_vault(state, |vault| {
+        vault
+            .restore_backup_file(&name)
+            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+        Ok(status_of(vault))
+    })
+}
+
+/// Supprime un instantané `.bak` horodaté et retourne la liste restante.
+#[tauri::command]
+fn vault_backup_delete(state: State<'_, AppState>, name: String) -> CmdResult<Vec<BackupInfo>> {
+    with_vault(state, |vault| {
+        vault
+            .delete_backup_file(&name)
+            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+        Ok(vault.list_backups())
     })
 }
 
@@ -623,6 +682,33 @@ fn generate(options: PasswordOptions) -> CmdResult<String> {
     Ok(pw.expose_secret().to_string())
 }
 
+// -- Pont extension navigateur -------------------------------------------------
+
+/// Liste les extensions appairées (sans jeton ni empreinte).
+#[tauri::command]
+fn browser_pairings_list(state: State<'_, AppState>) -> CmdResult<Vec<PairingInfo>> {
+    browser_ipc::list_pairings(&state)
+}
+
+/// Révoque l'appairage d'une extension et retourne la liste restante.
+#[tauri::command]
+fn browser_pairing_revoke(
+    state: State<'_, AppState>,
+    extension_id: String,
+) -> CmdResult<Vec<PairingInfo>> {
+    browser_ipc::revoke_pairing(&state, &extension_id)
+}
+
+/// Répond à une demande d'appairage affichée dans l'UI.
+#[tauri::command]
+fn browser_pair_respond(
+    state: State<'_, AppState>,
+    request_id: String,
+    allow: bool,
+) -> CmdResult<()> {
+    browser_ipc::respond_pairing(&state, &request_id, allow)
+}
+
 // -- Bootstrap -----------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -631,6 +717,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
+        .setup(|app| {
+            if let Err(error) = browser_ipc::init(app.handle()) {
+                eprintln!("Crypte : pont extension navigateur indisponible : {error}");
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             last_vault_path,
             keyfile_for_vault,
@@ -642,6 +734,7 @@ pub fn run() {
             vault_save,
             vault_status,
             groups_list,
+            // commandes de sauvegarde enregistrées ci-dessus
             group_create,
             group_rename,
             group_delete,
@@ -660,11 +753,18 @@ pub fn run() {
             generate,
             vault_rekey,
             vault_restore_backup,
+            vault_backup_create,
+            vault_backup_list,
+            vault_backup_restore,
+            vault_backup_delete,
             vault_audit,
             vault_export,
             vault_import,
             settings_get,
             settings_update,
+            browser_pairings_list,
+            browser_pairing_revoke,
+            browser_pair_respond,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

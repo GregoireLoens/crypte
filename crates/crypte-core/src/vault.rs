@@ -11,6 +11,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
@@ -20,6 +21,7 @@ use keepass::{
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 use crate::error::{Error, Result};
 use crate::keyfile::KeyFile;
@@ -207,6 +209,16 @@ pub struct EntryDraft {
     pub favorite: Option<bool>,
 }
 
+/// Métadonnées d'un instantané `.bak` horodaté (sans contenu ni secret).
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupInfo {
+    pub name: String,
+    /// Taille du fichier chiffré en octets.
+    pub size_bytes: u64,
+    /// Dernière modification (timestamp Unix en secondes, 0 si indisponible).
+    pub created_at: i64,
+}
+
 /// Un coffre ouvert, prêt à être lu/modifié/sauvegardé.
 pub struct Vault {
     db: Database,
@@ -296,6 +308,279 @@ impl Vault {
         self.sibling(".bak").is_file()
     }
 
+    // -- Sauvegardes `.bak` horodatées ---------------------------------------
+
+    /// Crée un instantané `.bak` horodaté de la version enregistrée du coffre.
+    ///
+    /// Nom voisin : `<coffre>.<AAAA-MM-JJ-HHMMSS>.bak` (suffixe `-2`, `-3`…
+    /// en cas de collision dans la même seconde). Écriture atomique et
+    /// permissions `0600` ; le fichier est une copie chiffrée telle quelle.
+    pub fn create_backup(&mut self) -> Result<BackupInfo> {
+        if self.dirty {
+            return Err(Error::InvalidBackup(
+                "le coffre contient des modifications non enregistrées".into(),
+            ));
+        }
+        let data = std::fs::read(&self.path)?;
+        crate::kdbx_guard::validate_header(&data)?;
+        self.copy_current_to_snapshot()
+    }
+
+    /// Liste les instantanés horodatés du coffre courant, du plus récent au
+    /// plus ancien. Seuls les fichiers réguliers suivant strictement le motif
+    /// du coffre sont retenus (le `.bak` roulant est exclu).
+    pub fn list_backups(&self) -> Vec<BackupInfo> {
+        let mut out = Vec::new();
+        let Some(parent) = self.parent_dir() else {
+            return out;
+        };
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return out;
+        };
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !self.is_snapshot_name(&name) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if !meta.file_type().is_file() {
+                continue;
+            }
+            let created_at = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            out.push(BackupInfo {
+                name,
+                size_bytes: meta.len(),
+                created_at,
+            });
+        }
+        out.sort_by(|a, b| b.name.cmp(&a.name));
+        out
+    }
+
+    /// Restaure un instantané horodaté par son nom (basename uniquement).
+    ///
+    /// L'état courant est d'abord copié dans un nouvel instantané de sécurité
+    /// (restauration réversible), puis la sauvegarde choisie est validée
+    /// (en-tête KDBX + ouverture avec les facteurs actuels) et remplace le
+    /// coffre atomiquement. En cas d'échec, le coffre courant est intact.
+    pub fn restore_backup_file(&mut self, name: &str) -> Result<()> {
+        let path = self.backup_path(name)?;
+        self.restore_from_path(&path)
+    }
+
+    /// Supprime un instantané horodaté par son nom (fichier régulier seul).
+    pub fn delete_backup_file(&self, name: &str) -> Result<()> {
+        let path = self.backup_path(name)?;
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::InvalidBackup(format!(
+                    "sauvegarde introuvable : {name}"
+                )))
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !meta.file_type().is_file() {
+            return Err(Error::InvalidBackup(format!(
+                "sauvegarde invalide (fichier régulier attendu) : {name}"
+            )));
+        }
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    fn copy_current_to_snapshot(&self) -> Result<BackupInfo> {
+        let mut data = std::fs::read(&self.path)?;
+        let (name, path) = self.next_snapshot_path()?;
+        let tmp = self
+            .path
+            .with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+        let write_result = (|| -> Result<()> {
+            let mut file = open_private(&tmp, true)?;
+            file.write_all(&data)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, &path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        data.zeroize();
+        let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let created_at = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        Ok(BackupInfo {
+            name,
+            size_bytes,
+            created_at,
+        })
+    }
+
+    fn next_snapshot_path(&self) -> Result<(String, PathBuf)> {
+        let prefix = self.snapshot_prefix()?;
+        let stamp = utc_timestamp(SystemTime::now());
+        for attempt in 0..10_000u32 {
+            let suffix = if attempt == 0 {
+                String::new()
+            } else {
+                format!("-{}", attempt + 1)
+            };
+            let name = format!("{prefix}{stamp}{suffix}.bak");
+            let path = self.path.with_file_name(&name);
+            if std::fs::symlink_metadata(&path).is_err() {
+                return Ok((name, path));
+            }
+        }
+        Err(Error::InvalidBackup(
+            "impossible de trouver un nom de sauvegarde libre".into(),
+        ))
+    }
+
+    fn snapshot_prefix(&self) -> Result<String> {
+        let file_name = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| Error::InvalidBackup("chemin de coffre invalide".into()))?;
+        Ok(format!("{file_name}."))
+    }
+
+    fn is_snapshot_name(&self, name: &str) -> bool {
+        self.parse_snapshot_timestamp(name).is_some()
+    }
+
+    /// Valide strictement `<coffre>.<AAAA-MM-JJ-HHMMSS>[-N].bak` pour ce coffre.
+    fn parse_snapshot_timestamp<'a>(&self, name: &'a str) -> Option<&'a str> {
+        let prefix = self.snapshot_prefix().ok()?;
+        let rest = name.strip_prefix(&prefix)?;
+        let body = rest.strip_suffix(".bak")?;
+        let bytes = body.as_bytes();
+        // 17 caractères : AAAA-MM-JJ-HHMMSS, éventuellement suivis de -N.
+        if bytes.len() < 17 {
+            return None;
+        }
+        let (stamp, extra) = body.split_at(17);
+        let s = stamp.as_bytes();
+        let digit = |i: usize| s[i].is_ascii_digit();
+        let shape_ok = digit(0)
+            && digit(1)
+            && digit(2)
+            && digit(3)
+            && s[4] == b'-'
+            && digit(5)
+            && digit(6)
+            && s[7] == b'-'
+            && digit(8)
+            && digit(9)
+            && s[10] == b'-'
+            && digit(11)
+            && digit(12)
+            && digit(13)
+            && digit(14)
+            && digit(15)
+            && digit(16);
+        if !shape_ok {
+            return None;
+        }
+        let num = |a: usize, b: usize| stamp[a..b].parse::<u32>().ok();
+        let month = num(5, 7)?;
+        let day = num(8, 10)?;
+        let hour = num(11, 13)?;
+        let minute = num(13, 15)?;
+        let second = num(15, 17)?;
+        if !(1..=12).contains(&month)
+            || !(1..=31).contains(&day)
+            || hour > 23
+            || minute > 59
+            || second > 60
+        {
+            return None;
+        }
+        if !extra.is_empty() {
+            let suffix = extra.strip_prefix('-')?;
+            if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+        Some(body)
+    }
+
+    fn backup_path(&self, name: &str) -> Result<PathBuf> {
+        if name.contains('/') || name.contains('\\') || name.contains('\0') {
+            return Err(Error::InvalidBackup(
+                "nom de sauvegarde invalide (chemin interdit)".into(),
+            ));
+        }
+        if !self.is_snapshot_name(name) {
+            return Err(Error::InvalidBackup(format!(
+                "nom de sauvegarde invalide : {name}"
+            )));
+        }
+        Ok(self.path.with_file_name(name))
+    }
+
+    fn parent_dir(&self) -> Option<&Path> {
+        match self.path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => Some(p),
+            _ => Some(Path::new(".")),
+        }
+    }
+
+    /// Remplace le coffre par le contenu d'un fichier `.bak` donné, après
+    /// validation et instantané de sécurité de l'état courant.
+    fn restore_from_path(&mut self, source: &Path) -> Result<()> {
+        let data = match std::fs::read(source) {
+            Ok(d) => d,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::NoBackup),
+            Err(e) => return Err(e.into()),
+        };
+        crate::kdbx_guard::validate_header(&data)?;
+        let key = self.credentials.to_database_key()?;
+        let db = Database::parse(&data, key)?;
+        // Instantané de sécurité de l'état courant avant remplacement.
+        if self.path.is_file() {
+            let _ = self.copy_current_to_snapshot()?;
+        }
+        let tmp = self.sibling(".restore.tmp");
+        let write_result = (|| -> Result<()> {
+            let mut file = open_private(&tmp, false)?;
+            file.write_all(&data)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        self.db = db;
+        self.dirty = false;
+        Ok(())
+    }
+
     /// Horodatages d'une entrée (pour le rapport d'audit).
     pub(crate) fn last_modified(&self, uuid: Uuid) -> Option<keepass::db::Times> {
         let (gid, eid) = Self::locate(&self.db, uuid)?;
@@ -306,9 +591,23 @@ impl Vault {
 
     /// Change les facteurs de protection du coffre (mot de passe et/ou fichier clé).
     ///
-    /// Réécrit atomiquement le coffre avec la nouvelle clé, puis supprime les
-    /// sauvegardes `.bak` qui resteraient ouvrables avec l'ancien facteur.
+    /// Réécrit atomiquement le coffre avec la nouvelle clé, puis supprime le
+    /// `.bak` roulant et les instantanés horodatés (variante par défaut).
     pub fn rekey(&mut self, new_credentials: Credentials) -> Result<()> {
+        self.rekey_with_options(new_credentials, true)
+    }
+
+    /// Variante de [`rekey`] contrôlant le sort des instantanés horodatés.
+    ///
+    /// Le `.bak` roulant est toujours supprimé (lié à l'ancien facteur). Si
+    /// `delete_snapshots` est faux, les instantanés horodatés sont conservés
+    /// tels quels (avertissement UI : ils restent ouvrables avec l'ancien
+    /// facteur et ne seront pas restaurables avec le nouveau).
+    pub fn rekey_with_options(
+        &mut self,
+        new_credentials: Credentials,
+        delete_snapshots: bool,
+    ) -> Result<()> {
         new_credentials.validate()?;
         let key = new_credentials.to_database_key()?;
         harden_kdf(&mut self.db.config);
@@ -331,43 +630,25 @@ impl Vault {
         }
         self.credentials = new_credentials;
         self.dirty = false;
-        // Ne pas laisser une copie ouvrable avec l'ancien facteur.
+        // Ne pas laisser une copie roulante ouvrable avec l'ancien facteur.
         let _ = std::fs::remove_file(self.sibling(".bak"));
         let _ = std::fs::remove_file(self.sibling(".bak.tmp"));
+        if delete_snapshots {
+            for backup in self.list_backups() {
+                if let Ok(path) = self.backup_path(&backup.name) {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
         Ok(())
     }
 
-    /// Restaure le coffre depuis sa sauvegarde `.bak` après validation avec
-    /// les facteurs actuels, puis remplace le fichier principal atomiquement.
+    /// Restaure le coffre depuis sa sauvegarde `.bak` roulante après validation
+    /// avec les facteurs actuels, puis remplace le fichier principal
+    /// atomiquement (avec instantané de sécurité de l'état courant).
     pub fn restore_backup(&mut self) -> Result<()> {
         let bak = self.sibling(".bak");
-        let data = match std::fs::read(&bak) {
-            Ok(d) => d,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::NoBackup),
-            Err(e) => return Err(e.into()),
-        };
-        crate::kdbx_guard::validate_header(&data)?;
-        let key = self.credentials.to_database_key()?;
-        let db = Database::parse(&data, key)?;
-        let tmp = self.sibling(".restore.tmp");
-        let write_result = (|| -> Result<()> {
-            let mut file = open_private(&tmp, false)?;
-            file.write_all(&data)?;
-            file.flush()?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(e) = write_result {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = std::fs::rename(&tmp, &self.path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.into());
-        }
-        self.db = db;
-        self.dirty = false;
-        Ok(())
+        self.restore_from_path(&bak)
     }
 
     /// Aligne la version du format avant sauvegarde.
@@ -958,6 +1239,33 @@ impl Vault {
     }
 }
 
+/// Horodatage UTC `AAAA-MM-JJ-HHMMSS` sans dépendance de calendrier.
+fn utc_timestamp(time: SystemTime) -> String {
+    let secs = time
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    // Algorithme civil_from_days (Howard Hinnant), epoch 1970-01-01.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}")
+}
+
 /// Ouvre un fichier en écriture avec permissions propriétaire (0600) sur Unix.
 ///
 /// `create_new` réserve un chemin neuf de façon atomique ; sinon le fichier
@@ -1236,6 +1544,24 @@ mod tests {
             } => (*iterations, *memory),
             other => panic!("KDF inattendu : {other:?}"),
         }
+    }
+
+    #[test]
+    fn utc_timestamp_is_stable_and_validates_snapshot_names() {
+        use std::time::Duration;
+        assert_eq!(utc_timestamp(UNIX_EPOCH), "1970-01-01-000000");
+        assert_eq!(
+            utc_timestamp(UNIX_EPOCH + Duration::from_secs(1_765_900_000)),
+            "2025-12-16-154640"
+        );
+        assert_eq!(
+            utc_timestamp(UNIX_EPOCH + Duration::from_secs(1_709_164_800)),
+            "2024-02-29-000000"
+        );
+        assert_eq!(
+            utc_timestamp(UNIX_EPOCH + Duration::from_secs(1_709_251_199)),
+            "2024-02-29-235959"
+        );
     }
 
     #[test]

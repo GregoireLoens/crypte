@@ -21,6 +21,8 @@ open source** (Apache-2.0). Le coffre est un fichier `.kdbx` standard
 ```
 crypte/
 ├── crates/crypte-core/   # cœur Rust : KDBX, crypto, CRUD, générateur, fichiers clés
+├── crates/crypte-bridge/ # pont navigateur : protocole, origines, appairage, hôte natif
+├── extension/            # extension Chrome + Firefox (MV3, TypeScript) + tests Node
 ├── fuzz/                 # cibles cargo-fuzz (hors workspace, nightly)
 ├── app/                  # application Tauri 2
 │   ├── src/              # frontend Svelte (routes, composants, api, tokens)
@@ -36,8 +38,10 @@ crypte/
 ```sh
 make dev        # app desktop en dev (Vite + Tauri)
 make build      # release locale : AppImage + binaire dans dist/
-make check      # fmt --check + clippy -D warnings + tests Rust + svelte-check + tests d'install
+make check      # fmt --check + clippy -D warnings + tests Rust + svelte-check + tests UI + extension + tests d'install
 make test       # tests Rust uniquement
+make extension  # zips Chrome + Firefox dans dist/
+make test-extension # compilation TypeScript + tests Node de l'extension
 cargo test -p crypte-core   # cœur Rust seul
 make install    # installe l'AppImage de dist/ (rebuild si vide)
 make update     # rebuild complet puis réinstallation locale
@@ -62,7 +66,10 @@ La version est déclarée à **quatre endroits** qui doivent rester synchronisé
 3. `app/package-lock.json` → `version` (racine + `packages[""]`, 2 occurrences)
 4. `app/src-tauri/tauri.conf.json` → `version`
 
-`Cargo.lock` est mis à jour automatiquement par `cargo` (ne pas l'éditer à la main).
+`Cargo.lock` est mis à jour automatiquement par `cargo` (ne pas l'éditer à la
+main). Les manifestes de l'extension (`extension/`) reprennent la version
+workspace à la compilation (`node extension/scripts/build.mjs`) ; aucune 5ᵉ
+déclaration manuelle, `make test-extension` vérifie la cohérence.
 
 Schéma `MAJEUR.MINEUR.CORRECTIF` : correctif pour un fix, mineur pour une
 fonctionnalité, majeur pour une rupture.

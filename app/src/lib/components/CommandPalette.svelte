@@ -88,6 +88,14 @@
       run: () => onaction("settings"),
     },
     {
+      id: "backup",
+      label: "Créer une sauvegarde .bak",
+      sub: "Instantané horodaté du coffre",
+      icon: "backup",
+      keywords: "sauvegarde backup bak copie instantane",
+      run: () => onaction("backup"),
+    },
+    {
       id: "theme",
       label: "Basculer le thème",
       sub: "Changer l’apparence du coffre",

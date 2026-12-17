@@ -7,6 +7,12 @@ const api = vi.hoisted(() => ({
   settingsUpdate: vi.fn(),
   vaultRekey: vi.fn(),
   vaultRestoreBackup: vi.fn(),
+  vaultBackupList: vi.fn(),
+  vaultBackupCreate: vi.fn(),
+  vaultBackupRestore: vi.fn(),
+  vaultBackupDelete: vi.fn(),
+  browserPairingsList: vi.fn(),
+  browserPairingRevoke: vi.fn(),
   vaultExport: vi.fn(),
   vaultImport: vi.fn(),
   keyfileCheck: vi.fn(),
@@ -72,6 +78,16 @@ describe("SettingsView", () => {
     api.settingsUpdate.mockImplementation(async (settings) => settings);
     api.vaultRekey.mockResolvedValue(status);
     api.vaultRestoreBackup.mockResolvedValue(status);
+    api.vaultBackupList.mockResolvedValue([]);
+    api.vaultBackupCreate.mockResolvedValue({
+      name: "coffre.kdbx.2026-12-17-153000.bak",
+      size_bytes: 2048,
+      created_at: 1_765_900_000,
+    });
+    api.vaultBackupRestore.mockResolvedValue(status);
+    api.vaultBackupDelete.mockResolvedValue([]);
+    api.browserPairingsList.mockResolvedValue([]);
+    api.browserPairingRevoke.mockResolvedValue([]);
     api.vaultExport.mockResolvedValue(3);
     api.vaultImport.mockResolvedValue({
       imported: 2,
@@ -140,11 +156,13 @@ describe("SettingsView", () => {
     );
 
     await waitFor(() => {
-      expect(api.vaultRekey).toHaveBeenCalledWith("nouveau-pw", null);
+      expect(api.vaultRekey).toHaveBeenCalledWith("nouveau-pw", null, true);
     });
     expect(onvaultchanged).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /Facteurs de protection mis à jour/i,
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /Facteurs de protection mis à jour/i,
+      ),
     );
 
     await fireEvent.click(
@@ -157,6 +175,103 @@ describe("SettingsView", () => {
         /Sauvegarde restaurée/i,
       ),
     );
+  });
+
+  it("crée, liste, restaure et supprime les instantanés .bak horodatés", async () => {
+    const snapshot = {
+      name: "coffre.kdbx.2026-12-17-153000.bak",
+      size_bytes: 2048,
+      created_at: 1_765_900_000,
+    };
+    api.vaultBackupList.mockResolvedValue([snapshot]);
+    api.vaultBackupDelete.mockResolvedValue([]);
+    const { onvaultchanged } = renderView();
+
+    expect(
+      await screen.findByText("17/12/2026 à 15:30:00"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/2048|2\.0 Ko/i)).toBeInTheDocument();
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Créer un \.bak maintenant/i }),
+    );
+    await waitFor(() => expect(api.vaultBackupCreate).toHaveBeenCalled());
+    expect(onvaultchanged).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Sauvegarde coffre\.kdbx\.2026-12-17-153000\.bak créée/,
+    );
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /^Restaurer$/ }),
+    );
+    await waitFor(() =>
+      expect(api.vaultBackupRestore).toHaveBeenCalledWith(snapshot.name),
+    );
+    expect(onvaultchanged).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("status")).toHaveTextContent(/restaurée/);
+
+    await fireEvent.click(
+      screen.getByRole("button", {
+        name: `Supprimer la sauvegarde ${snapshot.name}`,
+      }),
+    );
+    await waitFor(() =>
+      expect(api.vaultBackupDelete).toHaveBeenCalledWith(snapshot.name),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(/supprimée/);
+  });
+
+  it("demande explicitement de conserver ou supprimer les instantanés au rekey", async () => {
+    api.vaultBackupList.mockResolvedValue([
+      {
+        name: "coffre.kdbx.2026-12-17-153000.bak",
+        size_bytes: 2048,
+        created_at: 1_765_900_000,
+      },
+    ]);
+    const confirmSpy = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(true) // changer le facteur
+      .mockReturnValueOnce(false); // conserver les instantanés
+    renderView();
+
+    await fireEvent.input(
+      screen.getByLabelText(/Nouveau mot de passe maître/i),
+      { target: { value: "nouveau-pw" } },
+    );
+    await fireEvent.input(screen.getByLabelText(/Confirmer le mot de passe/i), {
+      target: { value: "nouveau-pw" },
+    });
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Appliquer le nouveau facteur/i }),
+    );
+
+    await waitFor(() =>
+      expect(api.vaultRekey).toHaveBeenCalledWith("nouveau-pw", null, false),
+    );
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /instantanés horodatés conservés/i,
+    );
+  });
+
+  it("liste et révoque une extension navigateur appairée", async () => {
+    const pairing = {
+      extension_id: "crypte@crypte.dev",
+      browser: "Firefox",
+      label: "Crypte",
+      paired_at: 1_765_900_000,
+    };
+    api.browserPairingsList.mockResolvedValue([pairing]);
+    api.browserPairingRevoke.mockResolvedValue([]);
+    renderView();
+
+    expect(await screen.findByText("Firefox · Crypte")).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /Révoquer/i }));
+    await waitFor(() =>
+      expect(api.browserPairingRevoke).toHaveBeenCalledWith(pairing.extension_id),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(/révoqué/i);
   });
 
   it("refuse des mots de passe différents", async () => {

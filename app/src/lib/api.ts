@@ -3,11 +3,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AuditReport,
+  BackupInfo,
   EntryDetails,
   EntryDraft,
   EntryInfo,
   GroupInfo,
   ImportReport,
+  PairingInfo,
   PasswordOptions,
   Settings,
   TotpStatus,
@@ -49,11 +51,35 @@ export const vaultSave = () => invoke<VaultStatus>("vault_save");
 export const vaultStatus = () =>
   invoke<VaultStatus | null>("vault_status");
 
-export const vaultRekey = (password: string, keyfile: string | null = null) =>
-  invoke<VaultStatus>("vault_rekey", { password, keyfile });
+export const vaultRekey = (
+  password: string,
+  keyfile: string | null = null,
+  deleteSnapshots = true,
+) =>
+  invoke<VaultStatus>("vault_rekey", {
+    password,
+    keyfile,
+    deleteSnapshots,
+  });
 
 export const vaultRestoreBackup = () =>
   invoke<VaultStatus>("vault_restore_backup");
+
+/** Crée un instantané `.bak` horodaté (enregistre d'abord si nécessaire). */
+export const vaultBackupCreate = () =>
+  invoke<BackupInfo>("vault_backup_create");
+
+/** Liste les instantanés `.bak` horodatés, du plus récent au plus ancien. */
+export const vaultBackupList = () =>
+  invoke<BackupInfo[]>("vault_backup_list");
+
+/** Restaure un instantané `.bak` horodaté par son nom. */
+export const vaultBackupRestore = (name: string) =>
+  invoke<VaultStatus>("vault_backup_restore", { name });
+
+/** Supprime un instantané `.bak` horodaté et retourne la liste restante. */
+export const vaultBackupDelete = (name: string) =>
+  invoke<BackupInfo[]>("vault_backup_delete", { name });
 
 export const vaultAudit = () => invoke<AuditReport>("vault_audit");
 
@@ -123,3 +149,17 @@ export const settingsGet = () => invoke<Settings>("settings_get");
 
 export const settingsUpdate = (settings: Settings) =>
   invoke<Settings>("settings_update", { settings });
+
+/** Extensions navigateur appairées (sans jeton). */
+export const browserPairingsList = () =>
+  invoke<PairingInfo[]>("browser_pairings_list");
+
+/** Révoque l'appairage d'une extension. */
+export const browserPairingRevoke = (extensionId: string) =>
+  invoke<PairingInfo[]>("browser_pairing_revoke", {
+    extensionId,
+  });
+
+/** Répond à une demande d'appairage (Autoriser / Refuser). */
+export const browserPairRespond = (requestId: string, allow: boolean) =>
+  invoke<void>("browser_pair_respond", { requestId, allow });

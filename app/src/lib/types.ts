@@ -82,6 +82,30 @@ export interface VaultStatus {
   backup_available: boolean;
 }
 
+/** Demande d'appairage d'une extension navigateur (affichée dans l'app). */
+export interface PairRequest {
+  request_id: string;
+  extension_id: string;
+  browser: string;
+  label: string;
+}
+
+/** Extension navigateur appairée (sans jeton ni empreinte). */
+export interface PairingInfo {
+  extension_id: string;
+  browser: string;
+  label: string;
+  paired_at: number;
+}
+
+/** Instantané `.bak` horodaté (copie chiffrée, aucun secret en clair). */
+export interface BackupInfo {
+  name: string;
+  size_bytes: number;
+  /** Dernière modification (timestamp Unix en secondes). */
+  created_at: number;
+}
+
 export interface PasswordOptions {
   length: number;
   lower: boolean;

@@ -51,6 +51,9 @@ pub enum Error {
 
     #[error("aucune sauvegarde .bak disponible")]
     NoBackup,
+
+    #[error("sauvegarde invalide : {0}")]
+    InvalidBackup(String),
 }
 
 // La crate `keepass` n'a pas d'erreur unifiée : on convertit chaque type

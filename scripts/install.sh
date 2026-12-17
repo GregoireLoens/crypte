@@ -34,6 +34,14 @@ DESKTOP_FILE="$DATA_HOME/applications/$APP_ID.desktop"
 ICON_FILE="$DATA_HOME/icons/hicolor/512x512/apps/crypte.png"
 INSTALLED_APPIMAGE="$DATA_DIR/Crypte.AppImage"
 VERSION_FILE="$DATA_DIR/version"
+# Pont extension navigateur (hôte de messagerie natif + manifestes).
+NATIVE_HOST_NAME="dev.crypte.bridge"
+NATIVE_HOST_WRAPPER="$DATA_DIR/crypte-native-host"
+CHROME_NM_DIR="$CONFIG_HOME/google-chrome/NativeMessagingHosts"
+CHROMIUM_NM_DIR="$CONFIG_HOME/chromium/NativeMessagingHosts"
+FIREFOX_NM_DIR="$HOME/.mozilla/native-messaging-hosts"
+CHROME_EXTENSION_ID="ghnncmfhlphmnngnffeagenbhfedikfl"
+FIREFOX_EXTENSION_ID="crypte@crypte.dev"
 
 usage() {
   cat <<'EOF'
@@ -122,12 +130,18 @@ uninstall() {
     warn "$BIN_DIR/crypte existe et ne vient pas de ce script : je le laisse en place."
   fi
   rm -f "$DESKTOP_FILE" "$ICON_FILE"
+  # Pont navigateur : manifestes de messagerie native installés pour
+  # Chrome/Chromium et Firefox (le lanceur vit dans $DATA_DIR, supprimé plus bas).
+  rm -f "$NATIVE_HOST_WRAPPER" \
+        "$CHROME_NM_DIR/$NATIVE_HOST_NAME.json" \
+        "$CHROMIUM_NM_DIR/$NATIVE_HOST_NAME.json" \
+        "$FIREFOX_NM_DIR/$NATIVE_HOST_NAME.json"
   # Dossier d'installation + dossiers d'état de l'app (identifiés par l'APP_ID Tauri :
   # dernier coffre mémorisé, données du WebView…). Tes coffres .kdbx vivent où tu les
   # as créés, hors de ces dossiers : ils ne sont jamais supprimés.
   rm -rf "$DATA_DIR" "$APP_CONFIG_DIR" "$APP_DATA_DIR"
   refresh_desktop_db
-  info "Crypte désinstallé ($BIN_DIR/crypte, entrée de menu, icône et configuration supprimés)."
+  info "Crypte désinstallé ($BIN_DIR/crypte, entrée de menu, icône, configuration et pont navigateur supprimés)."
   info "Tes coffres .kdbx ne sont jamais touchés par ce script."
 }
 
@@ -299,6 +313,40 @@ EOF
   chmod +x "$BIN_DIR/crypte"
 fi
 
+# Pont extension navigateur : hôte de messagerie natif + manifestes.
+install_native_host() {
+  if has_fuse; then
+    cat > "$NATIVE_HOST_WRAPPER" <<EOF
+#!/usr/bin/env bash
+# crypte-native-host — pont de messagerie native (installé par scripts/install.sh)
+export CRYPTE_APPIMAGE="$INSTALLED_APPIMAGE"
+exec "$INSTALLED_APPIMAGE" --native-host "\$@"
+EOF
+  else
+    cat > "$NATIVE_HOST_WRAPPER" <<EOF
+#!/usr/bin/env bash
+# crypte-native-host — pont de messagerie native (installé par scripts/install.sh)
+export CRYPTE_APPIMAGE="$INSTALLED_APPIMAGE"
+exec "$INSTALLED_APPIMAGE" --appimage-extract-and-run --native-host "\$@"
+EOF
+  fi
+  chmod +x "$NATIVE_HOST_WRAPPER"
+
+  local manifest
+  manifest="$(printf '{\n  "name": "%s",\n  "description": "Crypte — pont local pour l extension navigateur (aucun acces reseau)",\n  "path": "%s",\n  "type": "stdio",\n  "allowed_origins": ["chrome-extension://%s/"]\n}\n' \
+    "$NATIVE_HOST_NAME" "$NATIVE_HOST_WRAPPER" "$CHROME_EXTENSION_ID")"
+  for dir in "$CHROME_NM_DIR" "$CHROMIUM_NM_DIR"; do
+    mkdir -p "$dir"
+    printf '%s\n' "$manifest" > "$dir/$NATIVE_HOST_NAME.json"
+  done
+
+  mkdir -p "$FIREFOX_NM_DIR"
+  printf '{\n  "name": "%s",\n  "description": "Crypte — pont local pour l extension navigateur (aucun acces reseau)",\n  "path": "%s",\n  "type": "stdio",\n  "allowed_extensions": ["%s"]\n}\n' \
+    "$NATIVE_HOST_NAME" "$NATIVE_HOST_WRAPPER" "$FIREFOX_EXTENSION_ID" \
+    > "$FIREFOX_NM_DIR/$NATIVE_HOST_NAME.json"
+}
+install_native_host
+
 if [ -n "$ICON_SRC" ] && [ -f "$ICON_SRC" ]; then
   cp "$ICON_SRC" "$ICON_FILE"
 fi
@@ -326,3 +374,4 @@ esac
 info ""
 info "Crypte $VERSION installé : lance « crypte » (menu des applications : Crypte)."
 info "Mise à jour : relance la même commande d'installation (ou ajoute --check pour vérifier sans installer)."
+info "Extension navigateur : pont Chrome/Chromium et Firefox installé ; chargez le zip Chrome/Firefox joint à la release."

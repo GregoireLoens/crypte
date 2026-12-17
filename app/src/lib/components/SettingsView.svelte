@@ -2,7 +2,13 @@
   import { onMount } from "svelte";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
-  import type { AuditReport, Settings, VaultStatus } from "$lib/types";
+  import type {
+    AuditReport,
+    BackupInfo,
+    PairingInfo,
+    Settings,
+    VaultStatus,
+  } from "$lib/types";
   import { SCHEME_EVENT, currentScheme, setScheme } from "$lib/theme";
   import Icon from "./Icon.svelte";
 
@@ -47,8 +53,138 @@
   onMount(() => {
     syncScheme();
     window.addEventListener(SCHEME_EVENT, syncScheme);
+    void loadBackups();
+    void loadPairings();
     return () => window.removeEventListener(SCHEME_EVENT, syncScheme);
   });
+
+  // -- Extension navigateur (appairages) --------------------------------------
+  let pairings = $state<PairingInfo[]>([]);
+  let pairingBusy = $state(false);
+  let pairingMessage = $state("");
+  let pairingError = $state("");
+
+  async function loadPairings() {
+    try {
+      pairings = await api.browserPairingsList();
+    } catch (e) {
+      pairingError = String(e);
+    }
+  }
+
+  async function revokePairing(pairing: PairingInfo) {
+    if (
+      !confirm(
+        `Révoquer l'accès de l'extension « ${pairing.browser} · ${pairing.label} » ?\nElle devra être réappairée pour accéder au coffre.`,
+      )
+    ) {
+      return;
+    }
+    pairingMessage = "";
+    pairingError = "";
+    pairingBusy = true;
+    try {
+      pairings = await api.browserPairingRevoke(pairing.extension_id);
+      pairingMessage = "Accès de l’extension révoqué.";
+    } catch (e) {
+      pairingError = String(e);
+    } finally {
+      pairingBusy = false;
+    }
+  }
+
+  function pairingDate(seconds: number): string {
+    return new Date(seconds * 1000).toLocaleDateString("fr-FR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+  }
+
+  // -- Sauvegardes `.bak` horodatées -----------------------------------------
+  let backups = $state<BackupInfo[]>([]);
+  let backupBusy = $state(false);
+  let backupMessage = $state("");
+  let backupError = $state("");
+
+  function backupLabel(name: string): string {
+    const match = name.match(
+      /\.(\d{4})-(\d{2})-(\d{2})-(\d{6})(?:-\d+)?\.bak$/,
+    );
+    if (!match) return name;
+    const [, year, month, day, time] = match;
+    return `${day}/${month}/${year} à ${time.slice(0, 2)}:${time.slice(2, 4)}:${time.slice(4, 6)}`;
+  }
+
+  function backupSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} o`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+  }
+
+  async function loadBackups() {
+    try {
+      backups = await api.vaultBackupList();
+    } catch (e) {
+      backupError = String(e);
+    }
+  }
+
+  async function createBackup() {
+    backupMessage = "";
+    backupError = "";
+    backupBusy = true;
+    try {
+      const created = await api.vaultBackupCreate();
+      await onvaultchanged();
+      await loadBackups();
+      backupMessage = `Sauvegarde ${created.name} créée.`;
+    } catch (e) {
+      backupError = String(e);
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  async function restoreBackupFile(backup: BackupInfo) {
+    if (
+      !confirm(
+        `Restaurer la sauvegarde « ${backup.name} » ?\n` +
+          "Le contenu actuel du coffre sera remplacé (un instantané de sécurité sera créé avant).\n" +
+          "Les modifications non enregistrées seront perdues.",
+      )
+    ) {
+      return;
+    }
+    backupMessage = "";
+    backupError = "";
+    backupBusy = true;
+    try {
+      await api.vaultBackupRestore(backup.name);
+      await onvaultchanged();
+      await loadBackups();
+      backupMessage = `Sauvegarde ${backup.name} restaurée.`;
+    } catch (e) {
+      backupError = String(e);
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  async function deleteBackup(backup: BackupInfo) {
+    if (!confirm(`Supprimer la sauvegarde « ${backup.name} » ?`)) return;
+    backupMessage = "";
+    backupError = "";
+    backupBusy = true;
+    try {
+      backups = await api.vaultBackupDelete(backup.name);
+      backupMessage = "Sauvegarde supprimée.";
+    } catch (e) {
+      backupError = String(e);
+    } finally {
+      backupBusy = false;
+    }
+  }
 
   async function saveSettings(patch?: Partial<Settings>) {
     settingsMessage = "";
@@ -145,18 +281,39 @@
     if (
       !confirm(
         "Changer les facteurs de protection du coffre ?\n" +
-          "Le coffre sera re-chiffré et les sauvegardes .bak utilisant l'ancien facteur seront supprimées.",
+          "Le coffre sera re-chiffré atomiquement ; le .bak roulant lié à l'ancien facteur sera supprimé.",
       )
     ) {
       return;
     }
+    let deleteSnapshots = true;
+    let snapshotCount = backups.length;
+    try {
+      snapshotCount = (await api.vaultBackupList()).length;
+    } catch {
+      // La liste affichée reste la meilleure estimation disponible.
+    }
+    if (snapshotCount > 0) {
+      deleteSnapshots = confirm(
+        `${snapshotCount} instantané(s) .bak horodaté(s) existent.\n\n` +
+          "OK : les supprimer aussi (recommandé : aucune copie ouvrable avec l'ancien facteur).\n" +
+          "Annuler : les conserver (ils resteront ouvrables avec l'ancien facteur et ne seront pas restaurables avec le nouveau).",
+      );
+    }
     securityBusy = true;
     try {
-      await api.vaultRekey(newPassword, newKeyfile.trim() || null);
+      await api.vaultRekey(
+        newPassword,
+        newKeyfile.trim() || null,
+        deleteSnapshots,
+      );
       newPassword = "";
       confirmPassword = "";
       await onvaultchanged();
-      securityMessage = "Facteurs de protection mis à jour.";
+      await loadBackups();
+      securityMessage = deleteSnapshots
+        ? "Facteurs de protection mis à jour ; anciennes sauvegardes supprimées."
+        : "Facteurs de protection mis à jour ; instantanés horodatés conservés (ouvrables avec l'ancien facteur).";
     } catch (e) {
       securityError = String(e);
     } finally {
@@ -167,7 +324,7 @@
   async function restoreBackup() {
     if (
       !confirm(
-        "Restaurer la sauvegarde .bak ?\nLe contenu actuel du coffre sera remplacé par cette version.",
+        "Restaurer la sauvegarde .bak roulante ?\nLe contenu actuel du coffre sera remplacé par cette version (un instantané de sécurité sera créé avant).",
       )
     ) {
       return;
@@ -178,6 +335,7 @@
     try {
       await api.vaultRestoreBackup();
       await onvaultchanged();
+      await loadBackups();
       securityMessage = "Sauvegarde restaurée.";
     } catch (e) {
       securityError = String(e);
@@ -323,6 +481,81 @@
         </div>
       </section>
 
+      <section class="settings-card" aria-labelledby="settings-backups-title">
+        <div class="settings-card__head">
+          <h2 id="settings-backups-title">Sauvegardes <code>.bak</code></h2>
+          <p>
+            Créez un instantané horodaté de la version enregistrée du coffre
+            (copie chiffrée, permissions <code>0600</code>), à côté du fichier
+            <code>.kdbx</code>. Le <code>.bak</code> roulant automatique reste
+            créé à chaque sauvegarde.
+          </p>
+        </div>
+        <div class="button-row">
+          <button
+            class="btn btn--primary"
+            type="button"
+            disabled={backupBusy || !vaultStatus}
+            onclick={createBackup}
+          >
+            <Icon name="backup" class="icon--sm" />Créer un .bak maintenant
+          </button>
+          <span class="field__hint">
+            {backups.length} instantané{backups.length > 1 ? "s" : ""} horodaté{backups.length >
+            1
+              ? "s"
+              : ""}
+          </span>
+        </div>
+        {#if backupError}
+          <div class="form-summary" role="alert">
+            <strong class="preline">{backupError}</strong>
+          </div>
+        {/if}
+        {#if backupMessage}
+          <p class="field__hint" role="status">{backupMessage}</p>
+        {/if}
+        {#if backups.length === 0}
+          <p class="field__hint">
+            Aucun instantané horodaté pour l’instant. Le bouton en crée un en
+            un clic (les modifications en attente sont d’abord enregistrées).
+          </p>
+        {:else}
+          <ul class="backup-list" aria-label="Instantanés .bak horodatés">
+            {#each backups as backup (backup.name)}
+              <li class="backup-item">
+                <div class="backup-item__text">
+                  <strong>{backupLabel(backup.name)}</strong>
+                  <span class="field__hint"
+                    >{backup.name} · {backupSize(backup.size_bytes)}</span
+                  >
+                </div>
+                <div class="backup-item__actions">
+                  <button
+                    class="btn btn--outlined btn--sm"
+                    type="button"
+                    disabled={backupBusy}
+                    onclick={() => restoreBackupFile(backup)}
+                  >
+                    <Icon name="history" class="icon--sm" />Restaurer
+                  </button>
+                  <button
+                    class="icon-btn danger"
+                    type="button"
+                    disabled={backupBusy}
+                    title="Supprimer la sauvegarde"
+                    aria-label={`Supprimer la sauvegarde ${backup.name}`}
+                    onclick={() => deleteBackup(backup)}
+                  >
+                    <Icon name="delete" class="icon--sm" />
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
       <section class="settings-card" aria-labelledby="settings-security-title">
         <div class="settings-card__head">
           <h2 id="settings-security-title">Sécurité &amp; confidentialité</h2>
@@ -454,8 +687,10 @@
           <h2 id="settings-factors-title">Facteurs de protection</h2>
           <p>
             Changez le mot de passe maître et/ou le fichier clé. Le coffre est
-            re-chiffré atomiquement ; les sauvegardes <code>.bak</code> liées à
-            l’ancien facteur sont supprimées.
+            re-chiffré atomiquement ; le <code>.bak</code> roulant lié à
+            l’ancien facteur est supprimé. Pour les instantanés horodatés,
+            Crypte vous demande explicitement de les supprimer ou de les
+            conserver.
           </p>
         </div>
         <form class="form-grid" onsubmit={rekey}>
@@ -623,6 +858,57 @@
         {/if}
       </section>
 
+      <section class="settings-card" aria-labelledby="settings-browser-title">
+        <div class="settings-card__head">
+          <h2 id="settings-browser-title">Extension navigateur</h2>
+          <p>
+            Extensions Chrome/Firefox autorisées à demander des identifiants
+            pour le site actif via le pont local. Elles ne lisent jamais le
+            <code>.kdbx</code> et ne voient jamais le mot de passe maître.
+            Chaque demande initiale est confirmée dans l’application.
+          </p>
+        </div>
+        {#if pairingError}
+          <div class="form-summary" role="alert">
+            <strong class="preline">{pairingError}</strong>
+          </div>
+        {/if}
+        {#if pairingMessage}
+          <p class="field__hint" role="status">{pairingMessage}</p>
+        {/if}
+        {#if pairings.length === 0}
+          <p class="field__hint">
+            Aucune extension appairée. Installez l’extension Crypte, ouvrez ce
+            coffre puis connectez-la depuis son popup.
+          </p>
+        {:else}
+          <ul class="backup-list" aria-label="Extensions navigateur appairées">
+            {#each pairings as pairing (pairing.extension_id)}
+              <li class="backup-item">
+                <div class="backup-item__text">
+                  <strong>{pairing.browser} · {pairing.label}</strong>
+                  <span class="field__hint">
+                    {pairing.extension_id} · appairée le {pairingDate(
+                      pairing.paired_at,
+                    )}
+                  </span>
+                </div>
+                <div class="backup-item__actions">
+                  <button
+                    class="btn btn--outlined btn--sm"
+                    type="button"
+                    disabled={pairingBusy}
+                    onclick={() => revokePairing(pairing)}
+                  >
+                    <Icon name="delete" class="icon--sm" />Révoquer
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
       <div class="about-card">
         <span><strong>Crypte</strong> · application locale, 2026</span>
         <span>Local-first · zéro connaissance · aucune donnée envoyée</span>
@@ -653,6 +939,43 @@
 
   .preline {
     white-space: pre-line;
+  }
+
+  .backup-list {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .backup-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: var(--md-sys-shape-corner-medium, 12px);
+  }
+
+  .backup-item__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .backup-item__text .field__hint {
+    word-break: break-all;
+  }
+
+  .backup-item__actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   @media (max-width: 520px) {

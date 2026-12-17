@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crypte</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <img class="brand-icon" src="icons/icon32.png" width="32" height="32" alt="" />
+      <div class="header-text">
+        <h1>Crypte</h1>
+        <p id="site" class="site">Coffre local-first</p>
+      </div>
+    </header>
+    <main id="main">
+      <section id="state-loading" class="card view">
+        <p class="muted">Connexion à Crypte…</p>
+      </section>
+
+      <section id="state-unpaired" class="card view" hidden>
+        <h2>Connecter l’extension</h2>
+        <p>
+          Autorisez l’accès dans l’application Crypte. Elle seule détient le
+          coffre et le mot de passe maître.
+        </p>
+        <div class="actions">
+          <button id="btn-pair" class="btn primary" type="button">
+            Connecter Crypte
+          </button>
+        </div>
+      </section>
+
+      <section id="state-locked" class="card view" hidden>
+        <h2>Coffre verrouillé</h2>
+        <p>
+          Ouvrez Crypte et déverrouillez le coffre, puis actualisez cette
+          fenêtre.
+        </p>
+        <div class="actions">
+          <button id="btn-open-locked" class="btn primary" type="button">
+            Ouvrir Crypte
+          </button>
+          <button id="btn-refresh-locked" class="btn" type="button">
+            Actualiser
+          </button>
+        </div>
+      </section>
+
+      <section id="state-unavailable" class="card view" hidden>
+        <h2>Crypte n’est pas lancé</h2>
+        <p id="unavailable-detail">
+          Lancez l’application Crypte, puis actualisez.
+        </p>
+        <div class="actions">
+          <button id="btn-open-app" class="btn primary" type="button">
+            Ouvrir Crypte
+          </button>
+          <button id="btn-retry" class="btn" type="button">Actualiser</button>
+        </div>
+      </section>
+
+      <section id="state-unsupported" class="card view" hidden>
+        <h2>Site non pris en charge</h2>
+        <p>
+          Le remplissage Crypte fonctionne sur les pages <code>http</code> et
+          <code>https</code>.
+        </p>
+      </section>
+
+      <section id="state-error" class="card view" hidden>
+        <h2>Erreur</h2>
+        <p id="error-text"></p>
+        <div class="actions">
+          <button id="btn-retry-error" class="btn" type="button">
+            Réessayer
+          </button>
+        </div>
+      </section>
+
+      <section id="state-ready" class="view" hidden>
+        <div id="pending-card" class="card card--accent" hidden>
+          <h2>Enregistrer la connexion ?</h2>
+          <p id="pending-desc"></p>
+          <div class="actions">
+            <button id="btn-save-pending" class="btn primary" type="button">
+              Enregistrer
+            </button>
+            <button id="btn-ignore-pending" class="btn" type="button">
+              Ignorer
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h2>Identifiants pour ce site</h2>
+            <span id="entries-count" class="badge"></span>
+          </div>
+          <ul id="entries-list" class="entries"></ul>
+          <p id="no-entries" class="muted" hidden>
+            Aucune entrée ne correspond à ce site.
+          </p>
+          <div class="actions">
+            <button id="btn-generate" class="btn primary" type="button">
+              Générer un mot de passe
+            </button>
+          </div>
+          <p class="muted small">
+            Le mot de passe généré par Crypte est rempli dans le formulaire ;
+            vous pourrez ensuite l’enregistrer dans le coffre.
+          </p>
+        </div>
+      </section>
+
+      <p id="message" class="message" role="status" hidden></p>
+    </main>
+    <footer class="footer">
+      Local-first · aucun serveur · le mot de passe maître reste dans Crypte
+    </footer>
+    <script src="url.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
