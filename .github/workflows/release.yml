@@ -46,13 +46,6 @@ jobs:
       - name: Build (AppImage)
         run: npm --prefix app run tauri build -- --bundles appimage
 
-      - name: Assembler et empaqueter l'extension navigateur (Chrome + Firefox)
-        run: |
-          set -euo pipefail
-          node extension/scripts/build.mjs
-          mkdir -p release-assets
-          python3 extension/scripts/package.py release-assets
-
       - name: Installer cargo-cyclonedx et cosign
         uses: taiki-e/install-action@v2
         with:
@@ -68,7 +61,7 @@ jobs:
           cp app/src-tauri/icons/icon.png release-assets/crypte-icon.png
           cp app/src-tauri/crypte.cdx.json "release-assets/Crypte_${VERSION}.cdx.json"
           rm -f crates/crypte-core/crypte.cdx.json app/src-tauri/crypte.cdx.json
-          (cd release-assets && sha256sum Crypte_*.AppImage Crypte_*.zip crypte-icon.png "Crypte_${VERSION}.cdx.json" > SHA256SUMS.txt)
+          (cd release-assets && sha256sum Crypte_*.AppImage crypte-icon.png "Crypte_${VERSION}.cdx.json" > SHA256SUMS.txt)
 
       - name: Signer les sommes SHA-256 (Sigstore/cosign keyless)
         run: |

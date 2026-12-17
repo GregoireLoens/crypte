@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/crypte-core", "crates/crypte-bridge", "app/src-tauri"]
+members = ["crates/crypte-core", "app/src-tauri"]
 # Crate de fuzzing autonome (toolchain nightly + cargo-fuzz), hors du workspace.
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 license = "Apache-2.0"
 

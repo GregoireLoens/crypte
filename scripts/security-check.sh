@@ -34,9 +34,6 @@ cargo deny check
 echo "== tests de sécurité crypte-core =="
 cargo test -p crypte-core --test security
 
-echo "== tests du pont navigateur (crypte-bridge) =="
-cargo test -p crypte-bridge
-
 CLI="${KEEPASSXC_CLI:-keepassxc-cli}"
 if command -v "$CLI" >/dev/null 2>&1 || [ -x "$CLI" ]; then
   echo "== interopérabilité KDBX avec KeePassXC =="

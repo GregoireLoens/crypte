@@ -9,7 +9,6 @@ import type {
   EntryInfo,
   GroupInfo,
   ImportReport,
-  PairingInfo,
   PasswordOptions,
   Settings,
   TotpStatus,
@@ -149,17 +148,3 @@ export const settingsGet = () => invoke<Settings>("settings_get");
 
 export const settingsUpdate = (settings: Settings) =>
   invoke<Settings>("settings_update", { settings });
-
-/** Extensions navigateur appairées (sans jeton). */
-export const browserPairingsList = () =>
-  invoke<PairingInfo[]>("browser_pairings_list");
-
-/** Révoque l'appairage d'une extension. */
-export const browserPairingRevoke = (extensionId: string) =>
-  invoke<PairingInfo[]>("browser_pairing_revoke", {
-    extensionId,
-  });
-
-/** Répond à une demande d'appairage (Autoriser / Refuser). */
-export const browserPairRespond = (requestId: string, allow: boolean) =>
-  invoke<void>("browser_pair_respond", { requestId, allow });

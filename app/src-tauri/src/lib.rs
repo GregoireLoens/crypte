@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
-use crypte_bridge::PairingInfo;
 use crypte_core::audit::{audit, AuditReport};
 use crypte_core::generator::{generate_password, PasswordOptions};
 use crypte_core::keyfile::{generate_keyfile, KeyFile};
@@ -23,22 +22,12 @@ use crypte_core::vault::{
     BackupInfo, Credentials, EntryDetails, EntryDraft, EntryInfo, GroupInfo, TotpStatus, Vault,
 };
 
-mod browser_ipc;
-
 type CmdResult<T> = std::result::Result<T, String>;
-
-/// Pont navigateur : appairages persistés et demandes en attente de l'UI.
-#[derive(Default)]
-pub struct BridgeState {
-    pairings: crypte_bridge::PairingStore,
-    pending_pair: std::collections::HashMap<String, std::sync::mpsc::Sender<bool>>,
-}
 
 /// État de l'application : un coffre ouvert, ou rien.
 #[derive(Default)]
 pub struct AppState {
     vault: Mutex<Option<Vault>>,
-    bridge: Mutex<BridgeState>,
 }
 
 /// Statut du coffre courant, exposé à l'UI.
@@ -682,33 +671,6 @@ fn generate(options: PasswordOptions) -> CmdResult<String> {
     Ok(pw.expose_secret().to_string())
 }
 
-// -- Pont extension navigateur -------------------------------------------------
-
-/// Liste les extensions appairées (sans jeton ni empreinte).
-#[tauri::command]
-fn browser_pairings_list(state: State<'_, AppState>) -> CmdResult<Vec<PairingInfo>> {
-    browser_ipc::list_pairings(&state)
-}
-
-/// Révoque l'appairage d'une extension et retourne la liste restante.
-#[tauri::command]
-fn browser_pairing_revoke(
-    state: State<'_, AppState>,
-    extension_id: String,
-) -> CmdResult<Vec<PairingInfo>> {
-    browser_ipc::revoke_pairing(&state, &extension_id)
-}
-
-/// Répond à une demande d'appairage affichée dans l'UI.
-#[tauri::command]
-fn browser_pair_respond(
-    state: State<'_, AppState>,
-    request_id: String,
-    allow: bool,
-) -> CmdResult<()> {
-    browser_ipc::respond_pairing(&state, &request_id, allow)
-}
-
 // -- Bootstrap -----------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -717,12 +679,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
-        .setup(|app| {
-            if let Err(error) = browser_ipc::init(app.handle()) {
-                eprintln!("Crypte : pont extension navigateur indisponible : {error}");
-            }
-            Ok(())
-        })
         .invoke_handler(tauri::generate_handler![
             last_vault_path,
             keyfile_for_vault,
@@ -734,7 +690,6 @@ pub fn run() {
             vault_save,
             vault_status,
             groups_list,
-            // commandes de sauvegarde enregistrées ci-dessus
             group_create,
             group_rename,
             group_delete,
@@ -762,9 +717,6 @@ pub fn run() {
             vault_import,
             settings_get,
             settings_update,
-            browser_pairings_list,
-            browser_pairing_revoke,
-            browser_pair_respond,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -11,8 +11,6 @@ const api = vi.hoisted(() => ({
   vaultBackupCreate: vi.fn(),
   vaultBackupRestore: vi.fn(),
   vaultBackupDelete: vi.fn(),
-  browserPairingsList: vi.fn(),
-  browserPairingRevoke: vi.fn(),
   vaultExport: vi.fn(),
   vaultImport: vi.fn(),
   keyfileCheck: vi.fn(),
@@ -86,8 +84,6 @@ describe("SettingsView", () => {
     });
     api.vaultBackupRestore.mockResolvedValue(status);
     api.vaultBackupDelete.mockResolvedValue([]);
-    api.browserPairingsList.mockResolvedValue([]);
-    api.browserPairingRevoke.mockResolvedValue([]);
     api.vaultExport.mockResolvedValue(3);
     api.vaultImport.mockResolvedValue({
       imported: 2,
@@ -253,25 +249,6 @@ describe("SettingsView", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       /instantanés horodatés conservés/i,
     );
-  });
-
-  it("liste et révoque une extension navigateur appairée", async () => {
-    const pairing = {
-      extension_id: "crypte@crypte.dev",
-      browser: "Firefox",
-      label: "Crypte",
-      paired_at: 1_765_900_000,
-    };
-    api.browserPairingsList.mockResolvedValue([pairing]);
-    api.browserPairingRevoke.mockResolvedValue([]);
-    renderView();
-
-    expect(await screen.findByText("Firefox · Crypte")).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole("button", { name: /Révoquer/i }));
-    await waitFor(() =>
-      expect(api.browserPairingRevoke).toHaveBeenCalledWith(pairing.extension_id),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(/révoqué/i);
   });
 
   it("refuse des mots de passe différents", async () => {

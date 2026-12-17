@@ -12,8 +12,7 @@
 - **Zero-knowledge** : le mot de passe maître (et le fichier clé) ne quittent jamais l'appareil.
 - **Déverrouillage flexible** : par mot de passe maître, par fichier clé, ou les deux (composition KeePass).
 - **Complet** : entrées, dossiers, tags/favoris, champs personnalisés, historique, pièces jointes, TOTP, générateur, audit local (mots de passe faibles/réutilisés/anciens), import/export CSV-JSON.
-- **Extension Chrome / Firefox (1.1)** : remplissage des formulaires de connexion du site actif, génération inline et proposition d'enregistrement. L'extension ne lit jamais le `.kdbx` et ne voit jamais le mot de passe maître : tout passe par l'application déverrouillée via un pont local (aucun serveur, aucune requête réseau).
-- **Sûr** : changement de mot de passe/fichier clé (re-chiffrement atomique), **sauvegardes `.bak` faciles** (instantanés horodatés créés en un clic, listés/restaurés/supprimés dans l'app, en plus du `.bak` roulant automatique), verrouillage automatique, presse-papiers effacé automatiquement, permissions `0600`.
+- **Sûr** : changement de mot de passe/fichier clé (re-chiffrement atomique), **sauvegardes `.bak` faciles** (instantanés horodatés créés en un clic, listés/restaurés/supprimés dans l’app, en plus du `.bak` roulant automatique), verrouillage automatique, presse-papiers effacé automatiquement, permissions `0600`.
 - **Interop KeePass** : format `.kdbx` natif (KeePass 2, KeePassXC), testé en interopérabilité.
 - **Open source** : licence [Apache-2.0](LICENSE).
 
@@ -29,9 +28,8 @@ Interface et design system synchronisés avec le projet OpenDesign
 | Couche | Technologie |
 |---|---|
 | Cœur (KDBX, crypto, CRUD) | Rust — crate [`keepass`](https://github.com/sseemayer/keepass-rs) |
-| Desktop | [Tauri 2](https://v2.tauri.app) — Linux en 1.1 (Windows/macOS prévus en 1.5) |
+| Desktop | [Tauri 2](https://v2.tauri.app) — Linux en 1.0 (Windows/macOS prévus en 1.5) |
 | UI | Svelte 5 + design tokens CSS (schémas calcaire clair / encre sombre) |
-| Extension navigateur | Chrome / Firefox (Manifest V3, TypeScript sans dépendance runtime) + hôte natif Rust (`crates/crypte-bridge`) |
 
 ## Structure
 
@@ -49,9 +47,7 @@ crypte/
 ├── fuzz/              # cibles cargo-fuzz (hors workspace)
 ├── docs/              # guide, auto-évaluation ASVS, modèle de menace
 ├── crates/
-│   ├── crypte-core/   # cœur Rust : KDBX, CRUD, générateur, tests sécurité
-│   └── crypte-bridge/ # pont local : protocole, origines, appairage, hôte natif
-├── extension/         # extension Chrome + Firefox (MV3) et tests Node
+│   └── crypte-core/   # cœur Rust : KDBX, CRUD, générateur, tests sécurité
 ├── app/               # application Tauri 2 + frontend Svelte
 └── .github/workflows/ # release.yml + security.yml
 ```
@@ -67,33 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/GregoireLoens/crypte/main/scripts/i
 ```
 
 Installe la dernière release : commande `crypte` dans `~/.local/bin`, icône et
-entrée dans le menu des applications, ainsi que le pont local de l'extension
-navigateur (hôte de messagerie natif pour Chrome/Chromium et Firefox).
-
-### Extension Chrome / Firefox
-
-Les zips `Crypte_<version>_chrome.zip` et `Crypte_<version>_firefox.zip` sont
-joints à chaque release GitHub (avec les mêmes sommes SHA-256 signées que
-l'AppImage). L'extension n'est pas encore publiée sur les stores : chargement
-local documenté dans [`docs/UTILISATION.md`](docs/UTILISATION.md) (§8).
-
-1. Installez Crypte avec le script ci-dessus (le pont natif est installé et
-   retiré automatiquement à la désinstallation).
-2. Décompressez le zip correspondant à votre navigateur.
-   - **Chrome/Chromium** : `chrome://extensions` → mode développeur →
-     « Charger l'extension non empaquetée » → dossier décompressé.
-   - **Firefox** : `about:debugging#/runtime/this-firefox` → « Charger un
-     module complémentaire temporaire » → `manifest.json` du dossier.
-3. Ouvrez Crypte et déverrouillez le coffre, ouvrez le popup de l'extension
-   puis **Connecter Crypte** ; autorisez l'extension dans la fenêtre qui
-   s'ouvre dans l'application.
-4. Sur un site, cliquez dans le champ de connexion puis sur le bouton
-   **Crypte** (ou l'icône de l'extension) pour remplir, générer un mot de passe
-   ou enregistrer la connexion. L'accès se révoque dans **Réglages →
-   Extension navigateur**.
-
-L'extension ne fait aucune requête réseau ; le mot de passe maître n'est jamais
-saisi dans le navigateur.
+entrée dans le menu des applications.
 
 - **Mettre à jour** : relancer exactement la même commande (no-op si déjà à jour) —
   ou son alias explicite `--update`.
@@ -119,15 +89,15 @@ aucun réseau) par `scripts/test-install.sh` — aussi lancé par `make check`.
 
 Chaque release publie aussi un **SBOM CycloneDX**, un fichier `SHA256SUMS.txt`
 signé par Sigstore/cosign (keyless) et une attestation de provenance GitHub.
-Vérification (exemple pour `v1.1.0`) :
+Vérification (exemple pour `v1.1.1`) :
 
 ```sh
 cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json \
-  --certificate-identity "https://github.com/GregoireLoens/crypte/.github/workflows/release.yml@refs/tags/v1.1.0" \
+  --certificate-identity "https://github.com/GregoireLoens/crypte/.github/workflows/release.yml@refs/tags/v1.1.1" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
-gh attestation verify Crypte_1.1.0_amd64.AppImage --repo GregoireLoens/crypte
+gh attestation verify Crypte_1.1.1_amd64.AppImage --repo GregoireLoens/crypte
 ```
 
 ## Build depuis les sources
@@ -149,19 +119,15 @@ les installeurs : un build Windows/macOS se fait sur l'OS cible).
 
 > La version est déclarée à quatre endroits à garder synchronisés :
 > `Cargo.toml` (workspace), `app/package.json`, `app/package-lock.json`
-> (racine + `packages[""]`) et `app/src-tauri/tauri.conf.json`. Les manifestes
-> de l'extension navigateur reprennent automatiquement la version workspace
-> lors de `make extension` (vérifié par `make test-extension`).
+> (racine + `packages[""]`) et `app/src-tauri/tauri.conf.json`.
 
 ## Développement
 
 ```sh
 make dev        # app desktop en dev (Vite + Tauri)
-make check      # fmt + clippy + tests Rust + tests UI + svelte-check + extension + tests d'install
+make check      # fmt + clippy + tests Rust + tests UI + svelte-check + tests d'install
 make test       # tests Rust uniquement (dont sécurité, fonctionnels, perf, UI Vitest à part)
 make test-ui    # tests UI : Vitest + Testing Library + axe-core
-make extension  # zips Chrome + Firefox dans dist/ (nécessite npm ci dans app/)
-make test-extension # compilation TypeScript + tests Node de l'extension
 cargo test -p crypte-core   # cœur Rust seul
 make security   # cargo audit + cargo deny + tests sécurité + interop KeePassXC
 make interop    # échange KDBX avec KeePassXC (keepassxc-cli requis)
@@ -182,9 +148,8 @@ passe : la conformité se vérifie avec des outils reconnus et un référentiel
 | Vulnérabilités des dépendances | RustSec `cargo-audit` | `make security` |
 | Politique supply chain (avis, licences, sources, yanked) | `cargo-deny` + `deny.toml` | `make security` |
 | Confidentialité au repos, intégrité, permissions `0600`, non-fuite des secrets, en-têtes KDBX hostiles et KDF démesurés | tests Rust (`crates/crypte-core/tests/security.rs`) | `make check` |
-| Comportements 1.0/1.1 (rekey, backups horodatés, champs custom, historique, pièces jointes, TOTP, import/export, audit, réglages, perf 5 000 entrées) | tests Rust (`tests/features.rs`, `tests/backups.rs`, `tests/performance.rs`) | `make check` |
+| Comportements 1.0/1.1 (rekey, backups roulant et horodatés, champs custom, historique, pièces jointes, TOTP, import/export, audit, réglages, perf 5 000 entrées) | tests Rust (`tests/features.rs`, `tests/backups.rs`, `tests/performance.rs`) | `make check` |
 | UI, états critiques et accessibilité automatisée (axe-core) | Vitest + Testing Library (`app/src/**/*.test.ts`) | `make test-ui` |
-| Pont navigateur : origines, appairage par jeton, auth obligatoire, verrouillage, portée au site actif, génération, enregistrement | tests Rust (`crates/crypte-bridge`, `app/src-tauri/src/browser_ipc.rs`) + tests Node de l'extension (`extension/tests/`) | `make check` |
 | Conformité au format KDBX | KeePassXC (`keepassxc-cli`, implémentation de référence) | `make interop` |
 | Robustesse de l'ouverture de coffre (panics, entrées malformées) | `cargo-fuzz` (libFuzzer) | `make fuzz` |
 | CSP Tauri stricte (sans `unsafe-inline`) | test de configuration | `make check` |

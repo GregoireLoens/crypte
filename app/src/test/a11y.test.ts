@@ -17,8 +17,6 @@ const api = vi.hoisted(() => ({
   vaultBackupCreate: vi.fn(),
   vaultBackupRestore: vi.fn(),
   vaultBackupDelete: vi.fn(),
-  browserPairingsList: vi.fn().mockResolvedValue([]),
-  browserPairingRevoke: vi.fn(),
   vaultExport: vi.fn(),
   vaultImport: vi.fn(),
   keyfileCheck: vi.fn(),

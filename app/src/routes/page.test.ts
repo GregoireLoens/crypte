@@ -15,9 +15,6 @@ const api = vi.hoisted(() => ({
   vaultBackupCreate: vi.fn(),
   vaultBackupRestore: vi.fn(),
   vaultBackupDelete: vi.fn(),
-  browserPairingsList: vi.fn(),
-  browserPairingRevoke: vi.fn(),
-  browserPairRespond: vi.fn(),
   vaultAudit: vi.fn(),
   vaultExport: vi.fn(),
   vaultImport: vi.fn(),
@@ -62,10 +59,6 @@ const windowApi = vi.hoisted(() => ({
   getCurrentWindow: vi.fn(),
 }));
 
-const eventApi = vi.hoisted(() => ({
-  listen: vi.fn(),
-}));
-
 vi.mock("$lib/api", () => api);
 vi.mock("$lib/clipboard", () => clipboard);
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -74,9 +67,6 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: windowApi.getCurrentWindow,
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: eventApi.listen,
 }));
 
 function makeStatus(overrides: Partial<VaultStatus> = {}): VaultStatus {
@@ -123,7 +113,6 @@ describe("page principale", () => {
     clipboard.setClipboardClearSeconds.mockReset();
     dialog.open.mockReset();
     dialog.save.mockReset();
-    eventApi.listen.mockReset().mockResolvedValue(() => {});
     windowApi.onCloseRequested.mockReset().mockResolvedValue(() => {});
     windowApi.getCurrentWindow.mockReset().mockReturnValue({
       onCloseRequested: windowApi.onCloseRequested,
@@ -152,9 +141,6 @@ describe("page principale", () => {
     });
     api.vaultBackupRestore.mockResolvedValue(makeStatus());
     api.vaultBackupDelete.mockResolvedValue([]);
-    api.browserPairingsList.mockResolvedValue([]);
-    api.browserPairingRevoke.mockResolvedValue([]);
-    api.browserPairRespond.mockResolvedValue(undefined);
     api.vaultAudit.mockResolvedValue({
       total_entries: 0,
       weak: [],
@@ -182,12 +168,7 @@ describe("page principale", () => {
     expect(screen.getAllByText("alice").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("crée une sauvegarde rapide et autorise une extension depuis la modale", async () => {
-    let pairHandler: ((event: { payload: unknown }) => void) | null = null;
-    eventApi.listen.mockImplementation(async (name: string, handler: any) => {
-      if (name === "browser-pair-request") pairHandler = handler;
-      return () => {};
-    });
+  it("crée une sauvegarde rapide depuis la barre supérieure", async () => {
     render(Page);
     await screen.findByText("GitHub");
 
@@ -196,30 +177,6 @@ describe("page principale", () => {
     );
     await waitFor(() => expect(api.vaultBackupCreate).toHaveBeenCalled());
     expect(await screen.findByText(/Sauvegarde créée/)).toBeInTheDocument();
-
-    await waitFor(() => expect(pairHandler).not.toBeNull());
-    await waitFor(() => {
-      pairHandler?.({
-        payload: {
-          request_id: "req-1",
-          extension_id: "ghnncmfhlphmnngnffeagenbhfedikfl",
-          browser: "Firefox",
-          label: "Crypte",
-        },
-      });
-      expect(
-        screen.getByRole("dialog", { name: /Autoriser l’extension navigateur/i }),
-      ).toBeInTheDocument();
-    });
-    await fireEvent.click(screen.getByRole("button", { name: /Autoriser/i }));
-    await waitFor(() =>
-      expect(api.browserPairRespond).toHaveBeenCalledWith("req-1", true),
-    );
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: /Autoriser l’extension/i }),
-      ).not.toBeInTheDocument(),
-    );
   });
 
   it("crée une entrée depuis l'éditeur", async () => {

@@ -20,13 +20,11 @@ produit. Merci de signaler toute vulnérabilité de façon **responsable**.
 
 ## Périmètre
 
-Sont concernés : le cœur Rust (`crates/crypte-core`), le pont navigateur
-(`crates/crypte-bridge`, socket locale, appairage, hôte de messagerie natif),
-le backend Tauri (`app/src-tauri`), le frontend Svelte (`app/src`), l'extension
-Chrome/Firefox (`extension/`), les scripts d'installation et les releases. Sont
-hors périmètre : la sécurité physique de la machine, les coffres `.kdbx`
-eux-mêmes (format KeePass standard) et les dépendances tierces (à signaler à
-leurs mainteneurs, nous relaierons les mises à jour).
+Sont concernés : le cœur Rust (`crates/crypte-core`), le backend Tauri
+(`app/src-tauri`), le frontend Svelte (`app/src`), les scripts d'installation et
+les releases. Sont hors périmètre : la sécurité physique de la machine, les
+coffres `.kdbx` eux-mêmes (format KeePass standard) et les dépendances tierces
+(à signaler à leurs mainteneurs, nous relaierons les mises à jour).
 
 ## Vérifications automatisées
 
@@ -49,14 +47,9 @@ Le dépôt embarque une suite de contrôles, rejouée par `make security`,
   conservation choisie des instantanés), sauvegardes `.bak` horodatées
   (création/liste/restauration/suppression, validations de noms, permissions),
   import/export JSON/CSV, audit local et réglages.
-- **Pont navigateur** (`crates/crypte-bridge`, tests de
-  `app/src-tauri/src/browser_ipc.rs`, `extension/tests/`, `make test-extension`) :
-  validation d'origines http(s), correspondance d'hôtes/sous-domaines,
-  appairage par jeton aléatoire haché et compare en temps constant, auth
-  obligatoire pour chaque opération, révocation, coffre verrouillé bloquant,
-  portée au site actif, enregistrement, cadres bornés et CSP/manifestes de
-  l'extension ; le cycle installation/désinstallation des manifestes natifs
-  Chrome/Chromium/Firefox est testé par `scripts/test-install.sh`.
+- **Tests d'installation** (`scripts/test-install.sh`) : cycle
+  installation/mise à jour/désinstallation en HOME temporaire, vérification des
+  sommes, anti-downgrade et nettoyage des artefacts résiduels de la 1.1.0.
 - **Tests de performance** (`crates/crypte-core/tests/performance.rs`) :
   coffre de 5 000 entrées / 100+ dossiers (création, sauvegarde, réouverture,
   recherche) avec seuils anti-régression.
@@ -94,9 +87,8 @@ pour le fuzzing. `cargo install --locked cargo-cyclonedx` pour `make sbom`.
 
 ## Intégrité des releases
 
-Chaque release GitHub publie l'AppImage, son icône, les zips de l'extension
-Chrome/Firefox (`Crypte_<version>_chrome.zip`, `Crypte_<version>_firefox.zip`),
-le SBOM CycloneDX (`Crypte_<version>.cdx.json`), `SHA256SUMS.txt` et sa signature Sigstore
+Chaque release GitHub publie l'AppImage, son icône, le SBOM CycloneDX
+(`Crypte_<version>.cdx.json`), `SHA256SUMS.txt` et sa signature Sigstore
 (`SHA256SUMS.txt.sigstore.json`, cosign keyless via l'identité OIDC du workflow
 `release.yml`), ainsi qu'une attestation de provenance GitHub pour l'AppImage.
 Le script `install.sh` vérifie déjà la somme SHA-256 avant installation ; pour
@@ -121,16 +113,11 @@ gh attestation verify Crypte_<X.Y.Z>_amd64.AppImage --repo GregoireLoens/crypte
 - Écriture atomique des coffres (fichier temporaire + renommage), backup
   atomique `.bak` roulant et instantanés `.bak` horodatés, permissions
   propriétaire `0600` (coffre, backups, fichiers clés générés, exports
-  explicites, réglages, appairages) ; restauration précédée d'un instantané de
-  sécurité et revalidée avec les facteurs actuels.
+  explicites, réglages) ; restauration précédée d'un instantané de sécurité et
+  revalidée avec les facteurs actuels.
 - Aucune requête réseau dans cette version (la vérification de fuites HIBP
-  opt-in est différée à la 1.2) ; les exports en clair sont toujours une action
-  explicite de l'utilisateur. L'extension navigateur ne fait aucune requête
-  réseau : elle parle uniquement à l'application déverrouillée via l'hôte
-  natif et une socket Unix locale (`0600`), après appairage explicite avec
-  confirmation dans Crypte. Le mot de passe maître n'est jamais saisi dans le
-  navigateur ; le jeton d'appairage est stocké haché côté application et
-  révocable dans Réglages.
+  opt-in est différée en 1.2) ; les exports en clair sont toujours une action
+  explicite de l'utilisateur.
 - CSP stricte dans l'application (scripts inline hashés par Tauri, aucun
   `'unsafe-inline'`).
 - Zéro télémétrie, zéro analytics tiers.

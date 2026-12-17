@@ -600,9 +600,8 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypte-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
- "crypte-bridge",
  "crypte-core",
  "secrecy",
  "serde",
@@ -611,26 +610,12 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
- "tempfile",
  "uuid",
 ]
 
 [[package]]
-name = "crypte-bridge"
-version = "1.1.0"
-dependencies = [
- "rand",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "url",
- "zeroize",
-]
-
-[[package]]
 name = "crypte-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "csv",
  "keepass",

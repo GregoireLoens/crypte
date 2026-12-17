@@ -1,4 +1,4 @@
-.PHONY: build dev check fmt test install update uninstall test-install test-ui extension test-extension security interop fuzz sbom
+.PHONY: build dev check fmt test install update uninstall test-install test-ui security interop fuzz sbom
 
 ## Build release -> dist/ (AppImage + binaire lancéable, voir scripts/build-release.sh)
 build:
@@ -35,19 +35,7 @@ check:
 	cargo test --workspace
 	npm --prefix app run check
 	npm --prefix app run test
-	node extension/scripts/build.mjs
-	node --test extension/tests/*.test.mjs
 	./scripts/test-install.sh
-
-## Assemble et empaquette l'extension navigateur (zips Chrome + Firefox dans dist/)
-extension:
-	node extension/scripts/build.mjs
-	python3 extension/scripts/package.py
-
-## Compile et teste l'extension navigateur (sans zips)
-test-extension:
-	node extension/scripts/build.mjs
-	node --test extension/tests/*.test.mjs
 
 ## Tests Rust uniquement
 test:
@@ -61,7 +49,7 @@ test-install:
 test-ui:
 	npm --prefix app run test
 
-## Contrôles de sécurité : cargo audit + cargo deny + tests sécurité (core + pont) + interop KeePassXC
+## Contrôles de sécurité : cargo audit + cargo deny + tests sécurité + interop KeePassXC
 security:
 	./scripts/security-check.sh
 

@@ -39,8 +39,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Tests crypte-core (sécurité, coffre, fichiers clés, générateur)
         run: cargo test -p crypte-core
-      - name: Tests crypte-bridge (origines, appairage, cadres)
-        run: cargo test -p crypte-bridge
 
   frontend:
     runs-on: ubuntu-latest
@@ -60,10 +58,6 @@ jobs:
       - name: Tests UI (Vitest + Testing Library + axe-core)
         working-directory: app
         run: npm test
-      - name: Extension navigateur (compilation + tests)
-        run: |
-          node extension/scripts/build.mjs
-          node --test extension/tests/*.test.mjs
 
   interop:
     runs-on: ubuntu-latest

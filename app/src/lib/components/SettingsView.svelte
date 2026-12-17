@@ -2,13 +2,7 @@
   import { onMount } from "svelte";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
-  import type {
-    AuditReport,
-    BackupInfo,
-    PairingInfo,
-    Settings,
-    VaultStatus,
-  } from "$lib/types";
+  import type { AuditReport, BackupInfo, Settings, VaultStatus } from "$lib/types";
   import { SCHEME_EVENT, currentScheme, setScheme } from "$lib/theme";
   import Icon from "./Icon.svelte";
 
@@ -54,52 +48,8 @@
     syncScheme();
     window.addEventListener(SCHEME_EVENT, syncScheme);
     void loadBackups();
-    void loadPairings();
     return () => window.removeEventListener(SCHEME_EVENT, syncScheme);
   });
-
-  // -- Extension navigateur (appairages) --------------------------------------
-  let pairings = $state<PairingInfo[]>([]);
-  let pairingBusy = $state(false);
-  let pairingMessage = $state("");
-  let pairingError = $state("");
-
-  async function loadPairings() {
-    try {
-      pairings = await api.browserPairingsList();
-    } catch (e) {
-      pairingError = String(e);
-    }
-  }
-
-  async function revokePairing(pairing: PairingInfo) {
-    if (
-      !confirm(
-        `Révoquer l'accès de l'extension « ${pairing.browser} · ${pairing.label} » ?\nElle devra être réappairée pour accéder au coffre.`,
-      )
-    ) {
-      return;
-    }
-    pairingMessage = "";
-    pairingError = "";
-    pairingBusy = true;
-    try {
-      pairings = await api.browserPairingRevoke(pairing.extension_id);
-      pairingMessage = "Accès de l’extension révoqué.";
-    } catch (e) {
-      pairingError = String(e);
-    } finally {
-      pairingBusy = false;
-    }
-  }
-
-  function pairingDate(seconds: number): string {
-    return new Date(seconds * 1000).toLocaleDateString("fr-FR", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  }
 
   // -- Sauvegardes `.bak` horodatées -----------------------------------------
   let backups = $state<BackupInfo[]>([]);
@@ -855,57 +805,6 @@
         {/if}
         {#if transferMessage}
           <p class="field__hint" role="status">{transferMessage}</p>
-        {/if}
-      </section>
-
-      <section class="settings-card" aria-labelledby="settings-browser-title">
-        <div class="settings-card__head">
-          <h2 id="settings-browser-title">Extension navigateur</h2>
-          <p>
-            Extensions Chrome/Firefox autorisées à demander des identifiants
-            pour le site actif via le pont local. Elles ne lisent jamais le
-            <code>.kdbx</code> et ne voient jamais le mot de passe maître.
-            Chaque demande initiale est confirmée dans l’application.
-          </p>
-        </div>
-        {#if pairingError}
-          <div class="form-summary" role="alert">
-            <strong class="preline">{pairingError}</strong>
-          </div>
-        {/if}
-        {#if pairingMessage}
-          <p class="field__hint" role="status">{pairingMessage}</p>
-        {/if}
-        {#if pairings.length === 0}
-          <p class="field__hint">
-            Aucune extension appairée. Installez l’extension Crypte, ouvrez ce
-            coffre puis connectez-la depuis son popup.
-          </p>
-        {:else}
-          <ul class="backup-list" aria-label="Extensions navigateur appairées">
-            {#each pairings as pairing (pairing.extension_id)}
-              <li class="backup-item">
-                <div class="backup-item__text">
-                  <strong>{pairing.browser} · {pairing.label}</strong>
-                  <span class="field__hint">
-                    {pairing.extension_id} · appairée le {pairingDate(
-                      pairing.paired_at,
-                    )}
-                  </span>
-                </div>
-                <div class="backup-item__actions">
-                  <button
-                    class="btn btn--outlined btn--sm"
-                    type="button"
-                    disabled={pairingBusy}
-                    onclick={() => revokePairing(pairing)}
-                  >
-                    <Icon name="delete" class="icon--sm" />Révoquer
-                  </button>
-                </div>
-              </li>
-            {/each}
-          </ul>
         {/if}
       </section>
 

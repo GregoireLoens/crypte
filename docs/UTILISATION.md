@@ -62,8 +62,6 @@ Page **Réglages** (barre latérale ou navigation mobile) :
   des modifications non enregistrées (enregistrer, abandonner ou annuler).
 - Les réglages sont stockés localement (`settings.json`, permissions `0600`),
   jamais de secret dedans.
-- **Extension navigateur** : les extensions appairées sont listées dans une
-  carte dédiée de Réglages avec un bouton **Révoquer** (voir §8).
 
 ## 4. Sécurité du coffre et sauvegardes `.bak`
 
@@ -123,92 +121,14 @@ entrée concernée affiche une alerte avec un bouton **Générer** :
 Le résumé de l’audit est aussi visible dans **Réglages → Sécurité &
 confidentialité**. Aucune donnée n’est envoyée sur Internet : la vérification
 de fuites en ligne (Have I Been Pwned, k-anonymity) n’est **pas activée** dans
-cette version et reste différée à une version ultérieure (1.2).
+cette version et reste prévue comme option explicite ultérieure (1.2).
 
 ## 7. Confidentialité et fichiers
 
-- Aucune requête réseau, aucune télémétrie — y compris pour l’extension
-  navigateur : tout passe par une socket Unix locale
-  (`$XDG_RUNTIME_DIR/crypte/ipc.sock`, dossier `0700`, socket `0600`) et un
-  hôte de messagerie natif.
-- Coffres, backups, fichiers clés, exports, réglages et appairages
-  (`browser-pairings.json`, empreintes SHA-256 uniquement) sont écrits avec des
-  permissions propriétaire (`0600` sur Unix) et de façon atomique.
+- Aucune requête réseau, aucune télémétrie.
+- Coffres, sauvegardes roulantes et instantanés `.bak` horodatés, fichiers
+  clés, exports et réglages sont écrits avec des permissions propriétaire
+  (`0600` sur Unix) et de façon atomique.
 - Les coffres `.kdbx` restent lisibles par KeePassXC / KeePass 2 ; tester
   l’ouverture dans KeePassXC après un import ou une modification inhabituelle
   est une bonne pratique.
-
-## 8. Extension navigateur (Chrome / Firefox)
-
-L’extension Crypte remplit les formulaires de connexion **sans jamais lire le
-`.kdbx` ni demander le mot de passe maître dans le navigateur**. L’application
-desktop reste le coffre et le seul moteur de déchiffrement ; elle doit être
-lancée et **déverrouillée** pour que l’extension puisse travailler.
-
-### Installation
-
-Le pont local (hôte de messagerie natif + manifestes Chrome/Chromium et
-Firefox) est installé par `scripts/install.sh` et retiré par
-`--uninstall`. Les zips `Crypte_<version>_chrome.zip` et
-`Crypte_<version>_firefox.zip` sont publiés dans les assets de la release
-GitHub (non signés pour les stores en 1.1 ; chargement local) :
-
-1. Décompressez le zip du navigateur voulu.
-2. **Chrome / Chromium** : ouvrez `chrome://extensions`, activez le mode
-   développeur, cliquez sur « Charger l’extension non empaquetée » et
-   sélectionnez le dossier décompressé. L’identifiant de l’extension est fixe
-   (`ghnncmfhlphmnngnffeagenbhfedikfl`) pour correspondre au manifeste natif.
-3. **Firefox** : ouvrez `about:debugging#/runtime/this-firefox`, cliquez sur
-   « Charger un module complémentaire temporaire » et sélectionnez
-   `manifest.json` dans le dossier décompressé (ou signez le zip via AMO pour
-   une installation permanente).
-4. Ouvrez Crypte, déverrouillez le coffre, ouvrez le popup de l’extension et
-   cliquez sur **Connecter Crypte**. Une fenêtre « Autoriser l’extension
-   navigateur ? » apparaît dans Crypte : choisissez **Autoriser** (ou Refuser).
-   L’extension reçoit alors un jeton d’appairage aléatoire (stocké côté app
-   sous forme d’empreinte SHA-256, côté extension dans `storage.local`).
-
-### Utilisation
-
-- Sur une page de connexion, cliquez dans le champ identifiant ou mot de
-  passe : un bouton **Crypte** apparaît près du champ. Le panneau flottant
-  liste les entrées dont l’URL correspond au site actif (hôte identique,
-  `www.` près, ou sous-domaine de l’hôte enregistré). Cliquez sur une entrée
-  pour remplir identifiant et mot de passe (événements `input`/`change`
-  émis pour les frameworks modernes).
-- Le popup de l’extension (icône de la barre d’outils) propose les mêmes
-  entrées pour le site actif, un bouton **Générer un mot de passe** (générateur
-  Rust de Crypte, 20 caractères, caractères ambigus évités) qui remplit les
-  champs de mot de passe du formulaire, et l’état de connexion.
-- **Enregistrer une connexion** : après génération, ou lors de la soumission
-  d’un formulaire de connexion avec des identifiants non encore enregistrés,
-  un bandeau « Enregistrer dans Crypte ? » apparaît et le badge `!` s’affiche
-  sur l’icône. Vous pouvez enregistrer depuis le bandeau ou le popup. Crypte
-  met à jour l’entrée existante du même identifiant pour ce site, sinon en crée
-  une nouvelle (titre = titre de la page, URL = origine normalisée) et
-  enregistre le coffre. Rien n’est enregistré sans confirmation.
-- Si Crypte n’est pas lancé, est verrouillé ou n’est pas encore appairé, le
-  panneau et le popup affichent un état explicite avec **Ouvrir Crypte** /
-  **Connecter Crypte** / **Actualiser**. Le bouton « Ouvrir Crypte » lance
-  l’application ou la remet au premier plan ; le déverrouillage se fait
-  toujours dans Crypte.
-- **Révoquer** : dans Crypte, **Réglages → Extension navigateur**, cliquez sur
-  Révoquer pour l’appairage concerné. Toute requête suivante de l’extension
-  renvoie « non connectée ».
-
-### Limites et garanties de sécurité (1.1)
-
-- Aucune requête réseau, aucune télémétrie, aucun code distant ; CSP d’extension
-  sans `eval` ni ressource externe.
-- L’extension ne reçoit que les entrées dont l’URL correspond au site actif
-  (50 maximum), et le mot de passe n’est demandé qu’après clic de
-  l’utilisateur ; chaque requête est revérifiée côté Rust (origine normalisée,
-  coffre déverrouillé, jeton valide en temps constant).
-- Le mot de passe maître n’est jamais saisi dans le navigateur. Les
-  identifiants en attente d’enregistrement restent en mémoire du service worker
-  (jamais dans `storage.local`) ; le jeton d’appairage y est conservé sans
-  secret de coffre.
-- Le remplissage n’est jamais automatique sans geste utilisateur et aucune
-  soumission de formulaire n’est déclenchée par l’extension.
-- TOTP, remplissage automatique au chargement et publication sur les stores
-  sont hors périmètre 1.1.

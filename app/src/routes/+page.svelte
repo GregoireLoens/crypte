@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { listen } from "@tauri-apps/api/event";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
   import type {
@@ -10,7 +9,6 @@
     EntryDraft,
     EntryInfo,
     GroupInfo,
-    PairRequest,
     Settings,
     VaultStatus,
   } from "$lib/types";
@@ -64,8 +62,6 @@
   let narrow = $state(false);
   let detailOpen = $state(false);
   let generatorTarget = $state("");
-  let pairRequest = $state<PairRequest | null>(null);
-  let pairBusy = $state(false);
 
   // Création / renommage inline d'un dossier dans la barre latérale.
   let creatingGroup = $state(false);
@@ -408,50 +404,6 @@
     };
   });
   onDestroy(() => unlistenClose?.());
-
-  onMount(() => {
-    let unlisten: (() => void) | null = null;
-    let disposed = false;
-    void (async () => {
-      try {
-        const stop = await listen<PairRequest>(
-          "browser-pair-request",
-          (event) => {
-            if (!disposed) pairRequest = event.payload;
-          },
-        );
-        if (disposed) stop();
-        else unlisten = stop;
-      } catch {
-        // API événements indisponible (tests navigateur).
-      }
-    })();
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  });
-
-  async function answerPairing(allow: boolean) {
-    const pending = pairRequest;
-    if (!pending || pairBusy) return;
-    pairBusy = true;
-    try {
-      await api.browserPairRespond(pending.request_id, allow);
-      pairRequest = null;
-      showToast(
-        allow
-          ? "Extension navigateur autorisée."
-          : "Demande d’extension refusée.",
-        { icon: allow ? "verified_user" : "shield" },
-      );
-    } catch (e) {
-      pairRequest = null;
-      setError(e);
-    } finally {
-      pairBusy = false;
-    }
-  }
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1552,52 +1504,6 @@
     />
   {/if}
 
-  {#if pairRequest}
-    <div class="pair-overlay">
-      <div
-        class="dialog dialog--sm pair-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pair-title"
-        aria-describedby="pair-desc"
-      >
-        <div class="dialog__head">
-          <div class="dialog__title">
-            <h2 id="pair-title">Autoriser l’extension navigateur ?</h2>
-            <p>{pairRequest.browser} · {pairRequest.label}</p>
-          </div>
-        </div>
-        <div class="dialog__body">
-          <p class="dialog__text" id="pair-desc">
-            L’extension demande à accéder au coffre déverrouillé pour remplir
-            les formulaires de connexion du site actif. Elle ne voit jamais le
-            fichier <code>.kdbx</code> ni le mot de passe maître. Vous pourrez
-            révoquer cet accès dans <strong>Réglages → Extension navigateur</strong>.
-          </p>
-          <p class="field__hint">Identifiant : {pairRequest.extension_id}</p>
-        </div>
-        <div class="dialog__actions">
-          <button
-            class="btn btn--outlined"
-            type="button"
-            disabled={pairBusy}
-            onclick={() => answerPairing(false)}
-          >
-            Refuser
-          </button>
-          <button
-            class="btn btn--primary"
-            type="button"
-            disabled={pairBusy}
-            onclick={() => answerPairing(true)}
-          >
-            <Icon name="verified_user" class="icon--sm" />Autoriser
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
-
   {#if toast}
     <div class="toast" class:toast--error={toast.error} role="status">
       <Icon name={toast.icon ?? "check_circle"} class="icon--sm" />
@@ -1610,22 +1516,6 @@
 {/if}
 
 <style>
-  .pair-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 80;
-    display: grid;
-    place-items: center;
-    padding: 16px;
-    background: rgb(6 10 20 / .55);
-  }
-
-  .pair-dialog {
-    display: flex;
-    flex-direction: column;
-    max-width: 440px;
-  }
-
   .page-error {
     display: flex;
     align-items: center;

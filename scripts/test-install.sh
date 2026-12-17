@@ -121,6 +121,15 @@ check "mentionne --check" out_contains "--check"
 
 echo "== Installation --from-build (9.9.9) =="
 put_dist 9.9.9 "FAKE-APPIMAGE-9.9.9"
+# Artefacts résiduels du pont navigateur 1.1.0 : ils doivent être nettoyés.
+mkdir -p "$HOME_T/.config/google-chrome/NativeMessagingHosts" \
+         "$HOME_T/.config/chromium/NativeMessagingHosts" \
+         "$HOME_T/.mozilla/native-messaging-hosts" \
+         "$HOME_T/.local/share/crypte"
+printf 'legacy' > "$HOME_T/.config/google-chrome/NativeMessagingHosts/dev.crypte.bridge.json"
+printf 'legacy' > "$HOME_T/.config/chromium/NativeMessagingHosts/dev.crypte.bridge.json"
+printf 'legacy' > "$HOME_T/.mozilla/native-messaging-hosts/dev.crypte.bridge.json"
+printf 'legacy' > "$HOME_T/.local/share/crypte/crypte-native-host"
 run_inst --from-build
 check "exit 0" st_is 0
 check "version installée = 9.9.9" version_is 9.9.9
@@ -129,19 +138,10 @@ check "commande crypte exécutable" test -x "$BIN"
 check "entrée de menu créée" test -f "$DESKTOP_FILE"
 check "entrée de menu = Crypte" grep -q "^Name=Crypte$" "$DESKTOP_FILE"
 check "icône installée" test -f "$ICON_FILE"
-NATIVE_WRAPPER="$HOME_T/.local/share/crypte/crypte-native-host"
-CHROME_NM="$HOME_T/.config/google-chrome/NativeMessagingHosts/dev.crypte.bridge.json"
-CHROMIUM_NM="$HOME_T/.config/chromium/NativeMessagingHosts/dev.crypte.bridge.json"
-FIREFOX_NM="$HOME_T/.mozilla/native-messaging-hosts/dev.crypte.bridge.json"
-check "lanceur hôte natif installé et exécutable" test -x "$NATIVE_WRAPPER"
-check "lanceur hôte natif pointe vers l'AppImage" grep -q "exec .*Crypte.AppImage.*--native-host" "$NATIVE_WRAPPER"
-check "manifeste Chrome natif créé" test -f "$CHROME_NM"
-check "manifeste Chrome : ID d'extension stable" grep -q "chrome-extension://ghnncmfhlphmnngnffeagenbhfedikfl/" "$CHROME_NM"
-check "manifeste Chromium natif créé" test -f "$CHROMIUM_NM"
-check "manifeste Chrome : hôte stdio" grep -q '"type": "stdio"' "$CHROME_NM"
-check "manifeste Firefox natif créé" test -f "$FIREFOX_NM"
-check "manifeste Firefox : add-on autorisé" grep -q '"crypte@crypte.dev"' "$FIREFOX_NM"
-check "manifeste Firefox : chemin hôte natif" grep -q "crypte-native-host" "$FIREFOX_NM"
+check "pont navigateur 1.1.0 nettoyé (wrapper)" test ! -e "$HOME_T/.local/share/crypte/crypte-native-host"
+check "pont navigateur 1.1.0 nettoyé (Chrome)" test ! -e "$HOME_T/.config/google-chrome/NativeMessagingHosts/dev.crypte.bridge.json"
+check "pont navigateur 1.1.0 nettoyé (Chromium)" test ! -e "$HOME_T/.config/chromium/NativeMessagingHosts/dev.crypte.bridge.json"
+check "pont navigateur 1.1.0 nettoyé (Firefox)" test ! -e "$HOME_T/.mozilla/native-messaging-hosts/dev.crypte.bridge.json"
 
 echo "== Re-run --from-build : no-op =="
 run_inst --from-build
@@ -210,9 +210,6 @@ check "entrée de menu supprimée" test ! -f "$DESKTOP_FILE"
 check "icône supprimée" test ! -f "$ICON_FILE"
 check "dossier d'installation supprimé" test ! -d "$HOME_T/.local/share/crypte"
 check "config app supprimée" test ! -d "$HOME_T/.config/dev.crypte.app"
-check "manifeste Chrome natif supprimé" test ! -f "$CHROME_NM"
-check "manifeste Chromium natif supprimé" test ! -f "$CHROMIUM_NM"
-check "manifeste Firefox natif supprimé" test ! -f "$FIREFOX_NM"
 check "coffre .kdbx intact" test "$(cat "$TMP/coffre.kdbx")" = "SECRET"
 
 echo "== Désinstallation : un binaire étranger n'est pas touché =="
