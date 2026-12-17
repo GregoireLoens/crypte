@@ -4,6 +4,10 @@
 
 <p align="center">Gestionnaire de mots de passe <strong>open source, local-first et zero-knowledge</strong>, avec une UX moderne.</p>
 
+<p align="center">
+  <a href="https://github.com/GregoireLoens/crypte/actions/workflows/security.yml"><img src="https://github.com/GregoireLoens/crypte/actions/workflows/security.yml/badge.svg?branch=main" alt="Contrôles de sécurité"></a>
+</p>
+
 - **Local-first** : ton coffre est un fichier `.kdbx` sur ta machine. Pas de compte, pas de serveur.
 - **Zero-knowledge** : le mot de passe maître (et le fichier clé) ne quittent jamais l'appareil.
 - **Déverrouillage flexible** : par mot de passe maître, par fichier clé, ou les deux (composition KeePass).
