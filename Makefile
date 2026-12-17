@@ -1,4 +1,4 @@
-.PHONY: build dev check fmt test install update uninstall test-install security interop fuzz
+.PHONY: build dev check fmt test install update uninstall test-install test-ui security interop fuzz sbom
 
 ## Build release -> dist/ (AppImage + binaire lancéable, voir scripts/build-release.sh)
 build:
@@ -34,6 +34,7 @@ check:
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
 	npm --prefix app run check
+	npm --prefix app run test
 	./scripts/test-install.sh
 
 ## Tests Rust uniquement
@@ -43,6 +44,10 @@ test:
 ## Tests sandbox du script d'installation (aucun réseau, voir scripts/test-install.sh)
 test-install:
 	./scripts/test-install.sh
+
+## Tests UI (Vitest + Testing Library + axe-core)
+test-ui:
+	npm --prefix app run test
 
 ## Contrôles de sécurité : cargo audit + cargo deny + tests sécurité + interop KeePassXC
 security:
@@ -55,3 +60,10 @@ interop:
 ## Fuzzing KDBX (nightly + cargo-fuzz requis ; FUZZ_SECONDS=60 par défaut)
 fuzz:
 	./scripts/fuzz.sh
+
+## SBOM CycloneDX de l'application dans dist/ (cargo-cyclonedx requis)
+sbom:
+	cargo cyclonedx -q --format json --spec-version 1.5 --override-filename crypte.cdx
+	mkdir -p dist
+	cp app/src-tauri/crypte.cdx.json dist/Crypte.cdx.json
+	rm -f crates/crypte-core/crypte.cdx.json app/src-tauri/crypte.cdx.json

@@ -1,0 +1,52 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import EntryList from "./EntryList.svelte";
+import type { EntryInfo } from "$lib/types";
+
+const entries: EntryInfo[] = [
+  {
+    uuid: "u1",
+    title: "GitHub",
+    username: "alice",
+    url: "https://github.com",
+    group: "Internet",
+    tags: ["dev"],
+    favorite: true,
+    has_totp: true,
+  },
+  {
+    uuid: "u2",
+    title: "Banque",
+    username: null,
+    url: null,
+    group: "Finance",
+    tags: ["argent"],
+    favorite: false,
+    has_totp: false,
+  },
+];
+
+describe("EntryList", () => {
+  it("affiche favoris, TOTP et tags puis sélectionne une entrée", async () => {
+    const onselect = vi.fn();
+    const { container } = render(EntryList, {
+      props: { entries, selected: null, onselect },
+    });
+
+    expect(screen.getByText("GitHub")).toBeInTheDocument();
+    expect(screen.getByText("TOTP")).toBeInTheDocument();
+    expect(container.querySelectorAll(".entry-name .icon")).toHaveLength(1);
+
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(2);
+    await fireEvent.click(buttons[0]);
+    expect(onselect).toHaveBeenCalledWith("u1");
+  });
+
+  it("affiche l'état vide", () => {
+    render(EntryList, {
+      props: { entries: [], selected: null, onselect: vi.fn() },
+    });
+    expect(screen.getByText("Aucune entrée")).toBeInTheDocument();
+  });
+});

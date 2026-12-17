@@ -1,16 +1,21 @@
-# Publie une release GitHub (AppImage + icône + sommes) à chaque tag v*.
-# Le numéro de version du tag doit correspondre à Cargo.toml / package.json /
-# tauri.conf.json (partout à 0.1.0 pour v0.1.0). Les utilisateurs mettent à jour
-# en relançant scripts/install.sh (voir README, section Installation).
+# Publie une release GitHub (AppImage + icône + SBOM + sommes signées) à
+# chaque tag v*. Le numéro de version du tag doit correspondre à Cargo.toml /
+# package.json / tauri.conf.json (partout à X.Y.Z pour vX.Y.Z).
+# Les utilisateurs mettent à jour en relançant scripts/install.sh (voir README).
+# workflow_dispatch permet de rejouer la publication d'un tag existant sans
+# déplacer le tag (ex. après correction du workflow).
 name: Release
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -41,12 +46,34 @@ jobs:
       - name: Build (AppImage)
         run: npm --prefix app run tauri build -- --bundles appimage
 
-      - name: Préparer les assets de la release
+      - name: Installer cargo-cyclonedx et cosign
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx,cosign
+
+      - name: Préparer les assets, le SBOM et les sommes SHA-256
         run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          cargo cyclonedx -q --format json --spec-version 1.5 --override-filename crypte.cdx
           mkdir -p release-assets
           cp target/release/bundle/appimage/*.AppImage release-assets/
           cp app/src-tauri/icons/icon.png release-assets/crypte-icon.png
-          cd release-assets && sha256sum Crypte_*.AppImage crypte-icon.png > SHA256SUMS.txt
+          cp app/src-tauri/crypte.cdx.json "release-assets/Crypte_${VERSION}.cdx.json"
+          rm -f crates/crypte-core/crypte.cdx.json app/src-tauri/crypte.cdx.json
+          (cd release-assets && sha256sum Crypte_*.AppImage crypte-icon.png "Crypte_${VERSION}.cdx.json" > SHA256SUMS.txt)
+
+      - name: Signer les sommes SHA-256 (Sigstore/cosign keyless)
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes \
+            --bundle release-assets/SHA256SUMS.txt.sigstore.json \
+            release-assets/SHA256SUMS.txt
+
+      - name: Attestation de provenance du build (GitHub)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-assets/Crypte_*.AppImage
 
       - uses: softprops/action-gh-release@v2
         with:

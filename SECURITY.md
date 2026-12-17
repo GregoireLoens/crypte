@@ -44,6 +44,15 @@ Le dépôt embarque une suite de contrôles, rejouée par `make security`,
 - **Tests fonctionnels** (`crates/crypte-core/tests/features.rs`) : champs
   personnalisés, tags, favoris, historique/restauration, pièces jointes, TOTP,
   rekey, restauration `.bak`, import/export JSON/CSV, audit local et réglages.
+- **Tests de performance** (`crates/crypte-core/tests/performance.rs`) :
+  coffre de 5 000 entrées / 100+ dossiers (création, sauvegarde, réouverture,
+  recherche) avec seuils anti-régression.
+- **Tests UI et accessibilité** (`app/src/**/*.test.ts`, `make test-ui`) :
+  Vitest + Testing Library (éditeur, détail, liste, réglages, page
+  principale, presse-papiers, verrouillage) et audit axe-core automatisé.
+- **Référentiels** : auto-évaluation OWASP ASVS 5.0
+  (`docs/ASVS.md`) et modèle de menace / périmètre d'audit
+  (`docs/MODELE-MENACE.md`).
 - **Validation défensive de l'en-tête** (`crates/crypte-core/src/kdbx_guard.rs`) :
   accès bornés, `VariantDictionary` vérifiés et limites KDF (mémoire, itérations,
   parallélisme, tours AES) appliquées avant de confier le fichier à la crate
@@ -60,13 +69,33 @@ Le dépôt embarque une suite de contrôles, rejouée par `make security`,
 - **CI** (`.github/workflows/security.yml`) : push/PR et exécution
   hebdomadaire pour détecter les nouveaux avis RustSec.
 
-Référentiel de vérification : **OWASP ASVS** (Application Security Verification
-Standard). Ces contrôles automatisés ne remplacent pas un audit de sécurité
-externe, seul niveau permettant une certification formelle (objectif v2).
+Référentiel de vérification : **OWASP ASVS 5.0** (auto-évaluation interne :
+`docs/ASVS.md`). Ces contrôles automatisés et cette revue documentée ne
+remplacent pas un audit de sécurité externe indépendant, recommandé avant
+déploiement à grande échelle.
 
 Prérequis locaux : `cargo install --locked cargo-audit cargo-deny`,
-`keepassxc-cli` pour l'interopérabilité, et `rustup toolchain install nightly`
-+ `cargo install --locked cargo-fuzz` pour le fuzzing.
+`keepassxc-cli` pour l'interopérabilité, `npm ci --prefix app` pour les tests
+UI, et `rustup toolchain install nightly` + `cargo install --locked cargo-fuzz`
+pour le fuzzing. `cargo install --locked cargo-cyclonedx` pour `make sbom`.
+
+## Intégrité des releases
+
+Chaque release GitHub publie l'AppImage, son icône, le SBOM CycloneDX
+(`Crypte_<version>.cdx.json`), `SHA256SUMS.txt` et sa signature Sigstore
+(`SHA256SUMS.txt.sigstore.json`, cosign keyless via l'identité OIDC du workflow
+`release.yml`), ainsi qu'une attestation de provenance GitHub pour l'AppImage.
+Le script `install.sh` vérifie déjà la somme SHA-256 avant installation ; pour
+une vérification renforcée de l'origine :
+
+```sh
+cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-identity "https://github.com/GregoireLoens/crypte/.github/workflows/release.yml@refs/tags/v<X.Y.Z>" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+gh attestation verify Crypte_<X.Y.Z>_amd64.AppImage --repo GregoireLoens/crypte
+```
 
 ## Bonnes pratiques du projet
 
@@ -84,4 +113,6 @@ Prérequis locaux : `cargo install --locked cargo-audit cargo-deny`,
 - CSP stricte dans l'application (scripts inline hashés par Tauri, aucun
   `'unsafe-inline'`).
 - Zéro télémétrie, zéro analytics tiers.
-- Builds de release construits par CI et vérifiables par somme SHA-256.
+- Builds de release construits par CI, vérifiables par somme SHA-256, signés
+  (cosign keyless), accompagnés d'un SBOM CycloneDX et d'une attestation de
+  provenance GitHub.

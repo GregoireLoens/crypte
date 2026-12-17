@@ -45,6 +45,8 @@ make uninstall  # désinstalle (les coffres .kdbx ne sont jamais touchés)
 make security   # cargo audit + cargo deny + tests sécurité + interop KeePassXC
 make interop    # interopérabilité KDBX avec keepassxc-cli
 make fuzz       # fuzzing KDBX (nightly + cargo-fuzz, FUZZ_SECONDS=60)
+make test-ui    # tests UI Vitest + Testing Library + axe-core
+make sbom       # SBOM CycloneDX dans dist/ (cargo-cyclonedx requis)
 ```
 
 **Avant tout commit : `make check` doit passer intégralement** (zéro warning

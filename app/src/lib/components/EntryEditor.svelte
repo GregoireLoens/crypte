@@ -104,6 +104,7 @@
   class="overlay"
   role="dialog"
   aria-modal="true"
+  aria-labelledby="entry-editor-title"
   onkeydown={(e) => e.key === "Escape" && onClose()}
   onclick={(e) => e.target === e.currentTarget && onClose()}
   tabindex="-1"
@@ -112,7 +113,7 @@
     <div class="dialog__head">
       <div class="dialog__title">
         <p class="eyebrow">Coffre personnel</p>
-        <h2>{title}</h2>
+        <h2 id="entry-editor-title">{title}</h2>
         <p>
           {isNew
             ? "Ajoutez un identifiant et un mot de passe à votre coffre."

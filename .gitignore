@@ -21,6 +21,8 @@ node_modules
 build
 .svelte-kit
 *.local
+# SBOM généré localement (cargo cyclonedx)
+**/*.cdx.json
 
 # Artefacts copiés par `make build`
 /dist/
