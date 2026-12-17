@@ -15,6 +15,7 @@ fn draft(title: &str) -> EntryDraft {
         password: Some("s3cr3t-!".to_string()),
         url: Some("https://example.com".to_string()),
         notes: Some("note de test".to_string()),
+        ..Default::default()
     }
 }
 

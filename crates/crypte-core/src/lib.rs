@@ -18,10 +18,12 @@
 //! # Ok::<(), crypte_core::error::Error>(())
 //! ```
 
+pub mod audit;
 pub mod error;
 pub mod generator;
 mod kdbx_guard;
 pub mod keyfile;
+pub mod transfer;
 pub mod vault;
 
 pub use error::{Error, Result};

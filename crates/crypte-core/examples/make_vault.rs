@@ -30,6 +30,7 @@ fn main() {
                 password: Some("gh-token-pw".into()),
                 url: Some("https://github.com".into()),
                 notes: Some("interop test".into()),
+                ..Default::default()
             },
         )
         .expect("add");

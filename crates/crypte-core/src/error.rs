@@ -42,6 +42,15 @@ pub enum Error {
 
     #[error("paramètres KDF refusés : {0}")]
     InvalidKdf(String),
+
+    #[error("entrée invalide : {0}")]
+    InvalidEntry(String),
+
+    #[error("pièce jointe invalide : {0}")]
+    InvalidAttachment(String),
+
+    #[error("aucune sauvegarde .bak disponible")]
+    NoBackup,
 }
 
 // La crate `keepass` n'a pas d'erreur unifiée : on convertit chaque type

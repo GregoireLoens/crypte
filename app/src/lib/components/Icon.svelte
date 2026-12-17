@@ -30,6 +30,12 @@
     folder: "folder",
     clock: "schedule",
     "arrow-left": "arrow_back",
+    download: "download",
+    upload: "upload",
+    history: "history",
+    attachment: "attach_file",
+    audit: "fact_check",
+    refresh: "refresh",
   };
 
   let {

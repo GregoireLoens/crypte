@@ -1,19 +1,24 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
   import type {
     EntryDetails,
     EntryDraft,
     EntryInfo,
     GroupInfo,
+    Settings,
     VaultStatus,
   } from "$lib/types";
+  import { clearClipboardNow, setClipboardClearSeconds } from "$lib/clipboard";
   import Icon from "$lib/components/Icon.svelte";
   import LockScreen from "$lib/components/LockScreen.svelte";
   import SchemeSelect from "$lib/components/SchemeSelect.svelte";
   import EntryList from "$lib/components/EntryList.svelte";
   import EntryDetail from "$lib/components/EntryDetail.svelte";
   import EntryEditor from "$lib/components/EntryEditor.svelte";
+  import SettingsDialog from "$lib/components/SettingsDialog.svelte";
 
   let unlocked = $state(false);
   let status = $state<VaultStatus | null>(null);
@@ -24,6 +29,14 @@
   let selected = $state<string | null>(null);
   let details = $state<EntryDetails | null>(null);
   let error = $state("");
+  let settings = $state<Settings>({
+    clipboard_clear_seconds: 20,
+    auto_lock_minutes: 5,
+    clear_clipboard_on_lock: true,
+  });
+  let showSettings = $state(false);
+  let lastActivity = Date.now();
+  let unlistenClose: (() => void) | null = null;
 
   // Création / renommage inline d'un dossier dans le rail.
   let creatingGroup = $state(false);
@@ -70,13 +83,82 @@
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(async () => {
+    try {
+      settings = await api.settingsGet();
+      setClipboardClearSeconds(settings.clipboard_clear_seconds);
+    } catch (e) {
+      setError(e);
+    }
     const s = await api.vaultStatus();
     if (s) {
       status = s;
       unlocked = true;
+      lastActivity = Date.now();
       await refresh();
     }
   });
+
+  function markActivity() {
+    lastActivity = Date.now();
+  }
+
+  // Verrouillage automatique sur inactivité + garde de fermeture de fenêtre.
+  onMount(() => {
+    const events: (keyof WindowEventMap)[] = [
+      "pointerdown",
+      "keydown",
+      "mousemove",
+      "wheel",
+      "touchstart",
+    ];
+    for (const name of events) {
+      window.addEventListener(name, markActivity, { passive: true });
+    }
+    const idleTimer = setInterval(async () => {
+      if (!unlocked || settings.auto_lock_minutes <= 0) return;
+      if (Date.now() - lastActivity >= settings.auto_lock_minutes * 60_000) {
+        lastActivity = Date.now();
+        await autoLock();
+      }
+    }, 5000);
+
+    (async () => {
+      try {
+        const appWindow = getCurrentWindow();
+        unlistenClose = await appWindow.onCloseRequested(async (event) => {
+          if (!unlocked || !status?.dirty) return;
+          if (
+            confirm(
+              "Le coffre contient des modifications non enregistrées.\nLes enregistrer avant de fermer ?",
+            )
+          ) {
+            const saved = await saveVault();
+            if (!saved) {
+              event.preventDefault();
+            }
+          } else if (
+            !confirm(
+              "Fermer sans enregistrer ? Les modifications seront perdues.",
+            )
+          ) {
+            event.preventDefault();
+          }
+        });
+      } catch {
+        // API fenêtre indisponible (tests navigateur) : rien à nettoyer.
+      }
+    })();
+
+    return () => {
+      for (const name of events) {
+        window.removeEventListener(name, markActivity);
+      }
+      clearInterval(idleTimer);
+      unlistenClose?.();
+      unlistenClose = null;
+    };
+  });
+  onDestroy(() => unlistenClose?.());
 
   onMount(() => {
     const mq = window.matchMedia("(max-width: 1080px)");
@@ -245,16 +327,26 @@
     error = String(e);
   }
 
-  async function saveVault() {
+  async function saveVault(): Promise<boolean> {
     try {
       status = await api.vaultSave();
+      return true;
     } catch (e) {
       setError(e);
+      return false;
     }
   }
 
-  async function lock() {
-    await api.vaultLock();
+  async function lockNow() {
+    if (settings.clear_clipboard_on_lock) {
+      await clearClipboardNow();
+    }
+    try {
+      await api.vaultLock();
+    } catch (e) {
+      setError(e);
+      return;
+    }
     unlocked = false;
     entries = [];
     groups = [];
@@ -263,6 +355,61 @@
     details = null;
     status = null;
     query = "";
+    showSettings = false;
+  }
+
+  async function lockWithGuard() {
+    if (!unlocked) return;
+    if (status?.dirty) {
+      if (
+        confirm(
+          "Le coffre contient des modifications non enregistrées.\nLes enregistrer avant de verrouiller ?",
+        )
+      ) {
+        if (!(await saveVault())) return;
+      } else if (
+        !confirm(
+          "Abandonner les modifications non enregistrées et verrouiller ?",
+        )
+      ) {
+        return;
+      }
+    }
+    await lockNow();
+  }
+
+  async function autoLock() {
+    if (!unlocked) return;
+    if (status?.dirty) {
+      if (!(await saveVault())) return;
+    }
+    await lockNow();
+  }
+
+  function onSettingsUpdated(next: Settings) {
+    settings = next;
+    setClipboardClearSeconds(next.clipboard_clear_seconds);
+    lastActivity = Date.now();
+  }
+
+  async function onVaultChanged() {
+    await refresh();
+    if (selected) {
+      try {
+        details = await api.entryGet(selected);
+      } catch {
+        selected = null;
+        details = null;
+      }
+    }
+  }
+
+  async function selectFromAudit(uuid: string) {
+    showSettings = false;
+    selectedGroup = null;
+    query = "";
+    await refresh();
+    await selectEntry(uuid);
   }
 
   function openNew() {
@@ -281,6 +428,10 @@
         password: details.password,
         url: details.info.url,
         notes: details.notes,
+        tags: details.info.tags,
+        custom_fields: details.custom_fields,
+        otp: details.otp,
+        favorite: details.info.favorite,
       },
     };
   }
@@ -294,15 +445,7 @@
     } else if (editor?.mode === "edit") {
       const uuid = editor.uuid;
       const previousGroup = editor.group;
-      // En édition, les champs vides deviennent des chaînes vides
-      // (le `None` signifierait « conserver la valeur existante »).
-      await api.entryUpdate(uuid, {
-        title: draft.title,
-        username: draft.username ?? "",
-        password: draft.password ?? "",
-        url: draft.url ?? "",
-        notes: draft.notes ?? "",
-      });
+      await api.entryUpdate(uuid, draft);
       // Le champ Groupe déplace réellement l'entrée (historique conservé).
       if (group !== previousGroup) {
         await api.entryMove(uuid, group);
@@ -310,6 +453,89 @@
       editor = null;
       await refresh();
       await selectEntry(uuid);
+    }
+  }
+
+  async function toggleFavorite() {
+    if (!details) return;
+    const current = details;
+    try {
+      await api.entryUpdate(current.info.uuid, {
+        title: current.info.title,
+        username: current.info.username,
+        password: current.password,
+        url: current.info.url,
+        notes: current.notes,
+        tags: current.info.tags,
+        custom_fields: current.custom_fields,
+        otp: current.otp,
+        favorite: !current.info.favorite,
+      });
+      await refresh();
+      details = await api.entryGet(current.info.uuid);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function restoreHistory(index: number) {
+    if (!details) return;
+    if (
+      !confirm(
+        "Restaurer cette version de l’entrée ?\nLa version actuelle sera conservée dans l’historique.",
+      )
+    ) {
+      return;
+    }
+    try {
+      const uuid = details.info.uuid;
+      details = await api.entryRestoreHistory(uuid, index);
+      await refresh();
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function addAttachment() {
+    if (!details) return;
+    const source = await openDialog({
+      title: "Choisir une pièce jointe",
+      multiple: false,
+    });
+    if (typeof source !== "string") return;
+    const name = source.split(/[\\/]/).pop() || "piece-jointe";
+    try {
+      const uuid = details.info.uuid;
+      details = await api.entryAttachmentAdd(uuid, name, source);
+      await refresh();
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function exportAttachment(name: string) {
+    if (!details) return;
+    const target = await saveDialog({
+      title: "Exporter la pièce jointe",
+      defaultPath: name,
+    });
+    if (typeof target !== "string") return;
+    try {
+      await api.entryAttachmentExport(details.info.uuid, name, target);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function removeAttachment(name: string) {
+    if (!details) return;
+    if (!confirm(`Supprimer la pièce jointe « ${name} » ?`)) return;
+    try {
+      const uuid = details.info.uuid;
+      details = await api.entryAttachmentRemove(uuid, name);
+      await refresh();
+    } catch (e) {
+      setError(e);
     }
   }
 
@@ -341,6 +567,7 @@
     onUnlocked={async () => {
       unlocked = true;
       error = "";
+      lastActivity = Date.now();
       await refresh();
     }}
   />
@@ -393,6 +620,16 @@
             <Icon name="grid" fill={selectedGroup === null} class="icon--sm" />
             <span class="nav-item__label">Toutes les entrées</span>
             <span class="nav-count">{entries.length}</span>
+          </button>
+          <button
+            class="nav-item"
+            type="button"
+            title="Réglages & sécurité"
+            aria-label="Réglages et sécurité du coffre"
+            onclick={() => (showSettings = true)}
+          >
+            <Icon name="settings" class="icon--sm" />
+            <span class="nav-item__label">Réglages &amp; sécurité</span>
           </button>
         </div>
 
@@ -513,7 +750,7 @@
             class="btn btn--ghost btn--sm"
             type="button"
             title="Verrouiller le coffre"
-            onclick={lock}
+            onclick={lockWithGuard}
           >
             <Icon name="lock" class="icon--sm" /><span>Verrouiller</span>
           </button>
@@ -542,7 +779,7 @@
             class="btn btn--tonal btn--sm topbar__save"
             type="button"
             title="Enregistrer le coffre (Ctrl+S)"
-            onclick={saveVault}
+            onclick={() => saveVault()}
             disabled={!status?.dirty}
           >
             <Icon name="check" class="icon--sm" />
@@ -562,11 +799,20 @@
           </button>
           <SchemeSelect class="topbar__theme" />
           <button
+            class="icon-btn topbar__settings"
+            type="button"
+            aria-label="Réglages et sécurité"
+            title="Réglages &amp; sécurité"
+            onclick={() => (showSettings = true)}
+          >
+            <Icon name="settings" class="icon--sm" />
+          </button>
+          <button
             class="icon-btn topbar__lock"
             type="button"
             aria-label="Verrouiller le coffre"
             title="Verrouiller le coffre"
-            onclick={lock}
+            onclick={lockWithGuard}
           >
             <Icon name="lock" class="icon--sm" />
           </button>
@@ -779,6 +1025,11 @@
                 onedit={openEdit}
                 ondelete={onDelete}
                 onback={backToList}
+                onfavorite={toggleFavorite}
+                onrestorehistory={restoreHistory}
+                onattachmentadd={addAttachment}
+                onattachmentexport={exportAttachment}
+                onattachmentremove={removeAttachment}
               />
             {:else}
               <div class="detail-sheet">
@@ -816,6 +1067,17 @@
       initial={editor.mode === "new" ? { title: "" } : editor.initial}
       onSave={onEditorSave}
       onClose={() => (editor = null)}
+    />
+  {/if}
+
+  {#if showSettings}
+    <SettingsDialog
+      {settings}
+      vaultStatus={status}
+      onclose={() => (showSettings = false)}
+      onsettingsupdated={onSettingsUpdated}
+      onvaultchanged={onVaultChanged}
+      onselectentry={selectFromAudit}
     />
   {/if}
 {/if}
@@ -1256,7 +1518,8 @@
   }
 
   :global(.topbar__theme),
-  .topbar__lock {
+  .topbar__lock,
+  .topbar__settings {
     display: none;
   }
 
@@ -1735,7 +1998,8 @@
     }
 
     :global(.topbar__theme),
-    .topbar__lock {
+    .topbar__lock,
+    .topbar__settings {
       display: inline-grid;
     }
 

@@ -45,9 +45,18 @@
         aria-hidden="true">{initials(entry.title)}</span
       >
       <span class="entry-main">
-        <span class="entry-name">{entry.title || "(sans titre)"}</span>
+        <span class="entry-name"
+          ><span class="entry-name__text"
+            >{entry.title || "(sans titre)"}</span
+          >{#if entry.favorite}
+            <Icon name="star" fill class="icon--xs" />{/if}{#if entry.has_totp}
+            <span class="entry-otp">TOTP</span>{/if}</span
+        >
         <span class="entry-username"
-          >{entry.username || entry.group || "Identifiant non renseigné"}</span
+          >{entry.username ||
+            entry.tags.map((tag) => `#${tag}`).join(" ") ||
+            entry.group ||
+            "Identifiant non renseigné"}</span
         >
       </span>
       <span class="entry-side">
@@ -133,13 +142,35 @@
   }
 
   .entry-name {
-    display: block;
-    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
     font-size: 14px;
     font-weight: 650;
     line-height: 1.3;
+  }
+
+  .entry-name__text {
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .entry-name :global(.icon) {
+    flex: none;
+    color: var(--md-sys-color-primary);
+  }
+
+  .entry-otp {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--md-sys-color-primary-container);
+    color: var(--on-primary-container);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
   }
 
   .entry-username {

@@ -31,6 +31,7 @@ fn draft(title: &str, password: &str) -> EntryDraft {
         password: Some(password.to_string()),
         url: Some(ENTRY_URL.to_string()),
         notes: Some(ENTRY_NOTES.to_string()),
+        ..Default::default()
     }
 }
 

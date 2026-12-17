@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
-    db::fields,
+    db::{fields, Entry, Value, TOTP},
     Database, DatabaseKey,
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -23,6 +23,11 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::keyfile::KeyFile;
+
+/// Champ interne (non exposé comme champ personnalisé) pour le favori.
+const FAVORITE_FIELD: &str = "crypte.favorite";
+/// Taille maximale d'une pièce jointe ajoutée (25 Mio).
+const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 
 /// Clé maîtresse d'un coffre : mot de passe, fichier clé, ou les deux.
 ///
@@ -103,6 +108,50 @@ pub struct EntryInfo {
     pub url: Option<String>,
     /// Chemin du groupe parent, ex. `Internet/Réseaux`. Vide pour la racine.
     pub group: String,
+    pub tags: Vec<String>,
+    pub favorite: bool,
+    pub has_totp: bool,
+}
+
+/// Champ personnalisé d'une entrée (protégé ou non).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomField {
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    pub protected: bool,
+}
+
+/// Métadonnées d'une pièce jointe (le contenu n'est jamais sérialisé ici).
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachmentInfo {
+    pub name: String,
+    pub size: usize,
+    pub protected: bool,
+}
+
+/// Version historique d'une entrée (sans les secrets).
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryItem {
+    pub index: usize,
+    pub title: String,
+    pub username: Option<String>,
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    pub tags: Vec<String>,
+    pub favorite: bool,
+}
+
+/// Statut courant d'un code TOTP (sans révéler le secret).
+#[derive(Debug, Clone, Serialize)]
+pub struct TotpStatus {
+    pub code: String,
+    /// Secondes restantes avant le prochain code.
+    pub valid_for: u64,
+    pub period: u64,
+    pub digits: u32,
+    pub issuer: Option<String>,
+    pub label: String,
 }
 
 /// Détails d'une entrée, mot de passe inclus (à n'exposer qu'à l'UI locale).
@@ -111,6 +160,10 @@ pub struct EntryDetails {
     pub info: EntryInfo,
     pub password: Option<String>,
     pub notes: Option<String>,
+    pub custom_fields: Vec<CustomField>,
+    pub otp: Option<String>,
+    pub attachments: Vec<AttachmentInfo>,
+    pub history: Vec<HistoryItem>,
 }
 
 /// Un groupe (dossier) du coffre, pour la navigation en arborescence.
@@ -138,6 +191,18 @@ pub struct EntryDraft {
     pub password: Option<String>,
     pub url: Option<String>,
     pub notes: Option<String>,
+    /// `None` = conserver les tags existants ; `Some` = remplace la liste.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    /// `None` = conserver les champs personnalisés ; `Some` = remplace la liste.
+    #[serde(default)]
+    pub custom_fields: Option<Vec<CustomField>>,
+    /// URI `otpauth://` (TOTP) ; chaîne vide pour effacer, `None` pour conserver.
+    #[serde(default)]
+    pub otp: Option<String>,
+    /// `None` = conserver ; `Some` = définit/retire le favori.
+    #[serde(default)]
+    pub favorite: Option<bool>,
 }
 
 /// Un coffre ouvert, prêt à être lu/modifié/sauvegardé.
@@ -222,6 +287,85 @@ impl Vault {
     /// Chemin du fichier clé utilisé pour ce coffre, s'il y en a un.
     pub fn keyfile_path(&self) -> Option<String> {
         self.credentials.keyfile()?.name().map(str::to_string)
+    }
+
+    /// Vrai si une sauvegarde `.bak` est disponible.
+    pub fn has_backup(&self) -> bool {
+        self.sibling(".bak").is_file()
+    }
+
+    /// Horodatages d'une entrée (pour le rapport d'audit).
+    pub(crate) fn last_modified(&self, uuid: Uuid) -> Option<keepass::db::Times> {
+        let (gid, eid) = Self::locate(&self.db, uuid)?;
+        let group = self.db.group(gid)?;
+        let entry = group.entry(eid)?;
+        Some(entry.times.clone())
+    }
+
+    /// Change les facteurs de protection du coffre (mot de passe et/ou fichier clé).
+    ///
+    /// Réécrit atomiquement le coffre avec la nouvelle clé, puis supprime les
+    /// sauvegardes `.bak` qui resteraient ouvrables avec l'ancien facteur.
+    pub fn rekey(&mut self, new_credentials: Credentials) -> Result<()> {
+        new_credentials.validate()?;
+        let key = new_credentials.to_database_key()?;
+        harden_kdf(&mut self.db.config);
+        self.upgrade_format()?;
+        let tmp = self.sibling(".tmp");
+        let write_result = (|| -> Result<()> {
+            let mut file = open_private(&tmp, false)?;
+            self.db.save(&mut file, key)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        self.credentials = new_credentials;
+        self.dirty = false;
+        // Ne pas laisser une copie ouvrable avec l'ancien facteur.
+        let _ = std::fs::remove_file(self.sibling(".bak"));
+        let _ = std::fs::remove_file(self.sibling(".bak.tmp"));
+        Ok(())
+    }
+
+    /// Restaure le coffre depuis sa sauvegarde `.bak` après validation avec
+    /// les facteurs actuels, puis remplace le fichier principal atomiquement.
+    pub fn restore_backup(&mut self) -> Result<()> {
+        let bak = self.sibling(".bak");
+        let data = match std::fs::read(&bak) {
+            Ok(d) => d,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::NoBackup),
+            Err(e) => return Err(e.into()),
+        };
+        crate::kdbx_guard::validate_header(&data)?;
+        let key = self.credentials.to_database_key()?;
+        let db = Database::parse(&data, key)?;
+        let tmp = self.sibling(".restore.tmp");
+        let write_result = (|| -> Result<()> {
+            let mut file = open_private(&tmp, false)?;
+            file.write_all(&data)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        self.db = db;
+        self.dirty = false;
+        Ok(())
     }
 
     /// Aligne la version du format avant sauvegarde.
@@ -367,16 +511,25 @@ impl Vault {
             .ok_or(Error::GroupNotFound(gid.to_string()))?;
         let entry_ref = group.entry(eid).ok_or(Error::EntryNotFound(uuid))?;
         let info = Self::entry_info(&entry_ref, &self.group_path(group.id()));
+        let otp = entry_ref
+            .get_raw_otp_value()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         Ok(EntryDetails {
             info,
             password: entry_ref.get_password().map(str::to_string),
             notes: entry_ref.get(fields::NOTES).map(str::to_string),
+            custom_fields: custom_fields_of(&entry_ref),
+            otp,
+            attachments: attachments_of(&entry_ref),
+            history: history_of(&entry_ref),
         })
     }
 
     /// Collecte les entrées aplaties ; `query = Some(q)` (déjà en minuscules)
-    /// ne garde que celles dont titre, utilisateur, URL, notes ou chemin du
-    /// groupe contiennent `q`.
+    /// ne garde que celles dont titre, utilisateur, URL, notes, tags, champs
+    /// personnalisés ou chemin du groupe contiennent `q`.
     fn collect(
         group: &keepass::db::GroupRef<'_>,
         prefix: &str,
@@ -402,6 +555,11 @@ impl Vault {
                         ]
                         .iter()
                         .any(|v| v.to_lowercase().contains(q))
+                        || entry.tags.iter().any(|tag| tag.to_lowercase().contains(q))
+                        || custom_fields_of(&entry).iter().any(|field| {
+                            field.name.to_lowercase().contains(q)
+                                || field.value.to_lowercase().contains(q)
+                        })
                 }
             };
             if matches {
@@ -420,6 +578,11 @@ impl Vault {
             username: entry.get_username().map(str::to_string),
             url: entry.get_url().map(str::to_string),
             group: group_path.to_string(),
+            tags: entry.tags.clone(),
+            favorite: favorite_of(entry),
+            has_totp: entry
+                .get_raw_otp_value()
+                .is_some_and(|v| !v.trim().is_empty()),
         }
     }
 
@@ -478,6 +641,7 @@ impl Vault {
     /// Ajoute une entrée dans le groupe `group_path` (chaînes créées si
     /// absentes, `""` = racine). Retourne l'UUID de la nouvelle entrée.
     pub fn add_entry(&mut self, group_path: &str, draft: EntryDraft) -> Result<Uuid> {
+        validate_draft(&draft)?;
         let gid = self.ensure_group(group_path)?;
         let mut group = self
             .db
@@ -491,15 +655,148 @@ impl Vault {
     }
 
     /// Met à jour une entrée : les champs `Some` du draft écrasent, les `None`
-    /// laissent la valeur existante intacte.
+    /// laissent la valeur existante intacte. L'état courant est archivé dans
+    /// l'historique de l'entrée avant modification (comme KeePassXC).
     pub fn update_entry(&mut self, uuid: Uuid, draft: EntryDraft) -> Result<()> {
+        validate_draft(&draft)?;
         let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
         let mut group = self
             .db
             .group_mut(gid)
             .ok_or(Error::GroupNotFound(gid.to_string()))?;
         let mut entry = group.entry_mut(eid).ok_or(Error::EntryNotFound(uuid))?;
-        apply_draft(&mut entry, &draft);
+        let mut tracked = entry.track_changes();
+        apply_draft(&mut tracked, &draft);
+        tracked.edit(|_| {});
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Restaure une version historique (champs, tags, champs custom, OTP et
+    /// favori) ; la version courante est archivée dans l'historique au passage.
+    pub fn restore_history(&mut self, uuid: Uuid, index: usize) -> Result<()> {
+        let draft = {
+            let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
+            let group = self
+                .db
+                .group(gid)
+                .ok_or_else(|| Error::GroupNotFound(gid.to_string()))?;
+            let entry_ref = group.entry(eid).ok_or(Error::EntryNotFound(uuid))?;
+            let hist = entry_ref.historical(index).ok_or_else(|| {
+                Error::InvalidEntry(format!("version d'historique {index} introuvable"))
+            })?;
+            EntryDraft {
+                title: hist.get_title().unwrap_or("").to_string(),
+                username: Some(hist.get_username().unwrap_or("").to_string()),
+                password: Some(hist.get_password().unwrap_or("").to_string()),
+                url: Some(hist.get_url().unwrap_or("").to_string()),
+                notes: Some(hist.get(fields::NOTES).unwrap_or("").to_string()),
+                tags: Some(hist.tags.clone()),
+                custom_fields: Some(custom_fields_of(&hist)),
+                otp: Some(hist.get_raw_otp_value().unwrap_or("").to_string()),
+                favorite: Some(favorite_of(&hist)),
+            }
+        };
+        self.update_entry(uuid, draft)
+    }
+
+    /// Code TOTP courant d'une entrée et temps restant.
+    pub fn totp(&self, uuid: Uuid) -> Result<TotpStatus> {
+        let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
+        let group = self
+            .db
+            .group(gid)
+            .ok_or_else(|| Error::GroupNotFound(gid.to_string()))?;
+        let entry_ref = group.entry(eid).ok_or(Error::EntryNotFound(uuid))?;
+        let otp: TOTP = entry_ref
+            .get_otp()
+            .map_err(|e| Error::InvalidEntry(format!("TOTP invalide : {e}")))?;
+        if otp.period == 0 || otp.period > 3600 || otp.digits == 0 || otp.digits > 10 {
+            return Err(Error::InvalidEntry(
+                "paramètres TOTP hors limites (période 1-3600 s, 1-10 chiffres)".into(),
+            ));
+        }
+        let code = otp
+            .value_now()
+            .map_err(|e| Error::InvalidEntry(format!("horloge système indisponible : {e}")))?;
+        Ok(TotpStatus {
+            code: code.code,
+            valid_for: code.valid_for.as_secs(),
+            period: code.period.as_secs(),
+            digits: otp.digits,
+            issuer: otp.issuer.clone(),
+            label: otp.label.clone(),
+        })
+    }
+
+    // -- Pièces jointes ---------------------------------------------------------
+
+    /// Ajoute (ou remplace) une pièce jointe protégée à une entrée.
+    pub fn add_attachment(&mut self, uuid: Uuid, name: &str, data: Vec<u8>) -> Result<()> {
+        let name = validate_attachment_name(name)?;
+        if data.is_empty() {
+            return Err(Error::InvalidAttachment("pièce jointe vide".into()));
+        }
+        if data.len() > MAX_ATTACHMENT_BYTES {
+            return Err(Error::InvalidAttachment(format!(
+                "pièce jointe trop volumineuse ({} octets, max {MAX_ATTACHMENT_BYTES})",
+                data.len()
+            )));
+        }
+        let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
+        let mut group = self
+            .db
+            .group_mut(gid)
+            .ok_or_else(|| Error::GroupNotFound(gid.to_string()))?;
+        let mut entry = group.entry_mut(eid).ok_or(Error::EntryNotFound(uuid))?;
+        if entry.as_ref().attachment_by_name(&name).is_some() {
+            return Err(Error::InvalidAttachment(format!(
+                "une pièce jointe « {name} » existe déjà"
+            )));
+        }
+        let mut tracked = entry.track_changes();
+        tracked.add_attachment(name, Value::protected(data));
+        tracked.edit(|_| {});
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Contenu binaire d'une pièce jointe.
+    pub fn attachment_data(&self, uuid: Uuid, name: &str) -> Result<Vec<u8>> {
+        let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
+        let group = self
+            .db
+            .group(gid)
+            .ok_or_else(|| Error::GroupNotFound(gid.to_string()))?;
+        let entry_ref = group.entry(eid).ok_or(Error::EntryNotFound(uuid))?;
+        let attachment = entry_ref.attachment_by_name(name).ok_or_else(|| {
+            Error::InvalidAttachment(format!("pièce jointe introuvable : {name}"))
+        })?;
+        Ok(attachment.get().clone())
+    }
+
+    /// Retire une pièce jointe d'une entrée.
+    pub fn remove_attachment(&mut self, uuid: Uuid, name: &str) -> Result<()> {
+        let (gid, eid) = Self::locate(&self.db, uuid).ok_or(Error::EntryNotFound(uuid))?;
+        let exists = match self.db.group(gid) {
+            Some(group) => group
+                .entry(eid)
+                .is_some_and(|entry| entry.attachment_by_name(name).is_some()),
+            None => false,
+        };
+        if !exists {
+            return Err(Error::InvalidAttachment(format!(
+                "pièce jointe introuvable : {name}"
+            )));
+        }
+        let mut group = self
+            .db
+            .group_mut(gid)
+            .ok_or_else(|| Error::GroupNotFound(gid.to_string()))?;
+        let mut entry = group.entry_mut(eid).ok_or(Error::EntryNotFound(uuid))?;
+        let mut tracked = entry.track_changes();
+        tracked.as_mut().remove_attachment_by_name(name);
+        tracked.edit(|_| {});
         self.dirty = true;
         Ok(())
     }
@@ -722,7 +1019,99 @@ fn harden_kdf(config: &mut DatabaseConfig) {
     }
 }
 
-fn apply_draft(entry: &mut keepass::db::EntryMut<'_>, draft: &EntryDraft) {
+fn is_builtin_field(name: &str) -> bool {
+    name.eq_ignore_ascii_case(fields::TITLE)
+        || name.eq_ignore_ascii_case(fields::USERNAME)
+        || name.eq_ignore_ascii_case(fields::PASSWORD)
+        || name.eq_ignore_ascii_case(fields::URL)
+        || name.eq_ignore_ascii_case(fields::NOTES)
+        || name.eq_ignore_ascii_case(fields::OTP)
+}
+
+fn is_reserved_custom_name(name: &str) -> bool {
+    is_builtin_field(name) || name.eq_ignore_ascii_case(FAVORITE_FIELD)
+}
+
+fn normalize_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if out.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
+fn validate_attachment_name(name: &str) -> Result<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(Error::InvalidAttachment(
+            "nom de pièce jointe invalide (vide, chemin ou caractère interdit)".into(),
+        ));
+    }
+    if trimmed.len() > 255 {
+        return Err(Error::InvalidAttachment(
+            "nom de pièce jointe trop long".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_draft(draft: &EntryDraft) -> Result<()> {
+    if let Some(fields_to_check) = &draft.custom_fields {
+        let mut seen = std::collections::HashSet::new();
+        for field in fields_to_check {
+            let name = field.name.trim();
+            if name.is_empty() {
+                return Err(Error::InvalidEntry("nom de champ personnalisé vide".into()));
+            }
+            if is_reserved_custom_name(name) {
+                return Err(Error::InvalidEntry(format!(
+                    "nom de champ réservé : {name}"
+                )));
+            }
+            if !seen.insert(name.to_ascii_lowercase()) {
+                return Err(Error::InvalidEntry(format!(
+                    "champ personnalisé en double : {name}"
+                )));
+            }
+            if name.len() > 255 {
+                return Err(Error::InvalidEntry(
+                    "nom de champ personnalisé trop long".into(),
+                ));
+            }
+        }
+    }
+    if let Some(otp) = draft
+        .otp
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let parsed: TOTP = otp
+            .parse()
+            .map_err(|e| Error::InvalidEntry(format!("URI TOTP invalide : {e}")))?;
+        if parsed.period == 0 || parsed.period > 3600 || parsed.digits == 0 || parsed.digits > 10 {
+            return Err(Error::InvalidEntry(
+                "paramètres TOTP hors limites (période 1-3600 s, 1-10 chiffres)".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn apply_draft(entry: &mut Entry, draft: &EntryDraft) {
     if !draft.title.is_empty() {
         entry.set_unprotected(fields::TITLE, draft.title.clone());
     }
@@ -738,6 +1127,93 @@ fn apply_draft(entry: &mut keepass::db::EntryMut<'_>, draft: &EntryDraft) {
     if let Some(n) = &draft.notes {
         entry.set_unprotected(fields::NOTES, n.clone());
     }
+    if let Some(tags) = &draft.tags {
+        entry.tags = normalize_tags(tags);
+    }
+    if let Some(otp) = &draft.otp {
+        let trimmed = otp.trim();
+        if trimmed.is_empty() {
+            entry.fields.remove(fields::OTP);
+        } else {
+            entry.set_protected(fields::OTP, trimmed);
+        }
+    }
+    if let Some(custom) = &draft.custom_fields {
+        let to_remove: Vec<String> = entry
+            .fields
+            .keys()
+            .filter(|k| !is_builtin_field(k) && !k.eq_ignore_ascii_case(FAVORITE_FIELD))
+            .cloned()
+            .collect();
+        for key in to_remove {
+            entry.fields.remove(&key);
+        }
+        for field in custom {
+            let name = field.name.trim();
+            if field.protected {
+                entry.set_protected(name, field.value.clone());
+            } else {
+                entry.set_unprotected(name, field.value.clone());
+            }
+        }
+    }
+    if let Some(fav) = draft.favorite {
+        if fav {
+            entry.set_unprotected(FAVORITE_FIELD, "true");
+        } else {
+            entry.fields.remove(FAVORITE_FIELD);
+        }
+    }
+}
+
+fn custom_fields_of(entry: &Entry) -> Vec<CustomField> {
+    let mut out: Vec<CustomField> = entry
+        .fields
+        .iter()
+        .filter(|(name, _)| !is_builtin_field(name) && !name.eq_ignore_ascii_case(FAVORITE_FIELD))
+        .map(|(name, value)| CustomField {
+            name: name.clone(),
+            value: value.get().clone(),
+            protected: value.is_protected(),
+        })
+        .collect();
+    out.sort_by_key(|field| field.name.to_lowercase());
+    out
+}
+
+fn favorite_of(entry: &Entry) -> bool {
+    entry.get(FAVORITE_FIELD) == Some("true")
+}
+
+fn attachments_of(entry: &keepass::db::EntryRef<'_>) -> Vec<AttachmentInfo> {
+    let mut out: Vec<AttachmentInfo> = entry
+        .attachments_named()
+        .map(|(name, attachment)| AttachmentInfo {
+            name: name.to_string(),
+            size: attachment.get().len(),
+            protected: attachment.is_protected(),
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+fn history_of(entry: &keepass::db::EntryRef<'_>) -> Vec<HistoryItem> {
+    let mut out = Vec::new();
+    if let Some(history) = entry.history.as_ref() {
+        for (index, version) in history.get_entries().iter().enumerate() {
+            out.push(HistoryItem {
+                index,
+                title: version.get_title().unwrap_or("").to_string(),
+                username: version.get_username().map(str::to_string),
+                url: version.get_url().map(str::to_string),
+                notes: version.get(fields::NOTES).map(str::to_string),
+                tags: version.tags.clone(),
+                favorite: favorite_of(version),
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]

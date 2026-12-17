@@ -38,16 +38,21 @@ Le dépôt embarque une suite de contrôles, rejouée par `make security`,
 - **Tests de sécurité** (`crates/crypte-core/tests/security.rs`) : aucun secret
   en clair dans le `.kdbx`, détection d'altération du chiffré/en-tête, backup
   `.bak` récupérable, permissions propriétaire `0600` (coffre, backup, fichiers
-  clés), erreurs et `Debug` sans fuite de secrets, rejet sans panique de
-  fichiers KDBX malformés/mutés, refus des paramètres KDF démesurés.
+  clés, exports, réglages), erreurs et `Debug` sans fuite de secrets, rejet
+  sans panique de fichiers KDBX malformés/mutés, refus des paramètres KDF
+  démesurés.
+- **Tests fonctionnels** (`crates/crypte-core/tests/features.rs`) : champs
+  personnalisés, tags, favoris, historique/restauration, pièces jointes, TOTP,
+  rekey, restauration `.bak`, import/export JSON/CSV, audit local et réglages.
 - **Validation défensive de l'en-tête** (`crates/crypte-core/src/kdbx_guard.rs`) :
   accès bornés, `VariantDictionary` vérifiés et limites KDF (mémoire, itérations,
   parallélisme, tours AES) appliquées avant de confier le fichier à la crate
   `keepass`, qui panique sinon sur certaines entrées hostiles.
 - **Interopérabilité KDBX** (`crates/crypte-core/tests/interop.rs`,
   `make interop`) : création, lecture et édition croisées avec `keepassxc-cli`
-  (KDBX 4.1, Argon2, AES-KDF, fichier clé seul, mot de passe + fichier clé ;
-  les coffres KDBX 3.x sont réécrits en KDBX 4.1 à la sauvegarde).
+  (KDBX 4.1, Argon2, AES-KDF, fichier clé seul, mot de passe + fichier clé,
+  champs personnalisés, TOTP, pièces jointes, rekey ; les coffres KDBX 3.x sont
+  réécrits en KDBX 4.1 à la sauvegarde).
 - **Fuzzing** (`fuzz/`, `make fuzz`) : cible `fuzz_kdbx_open` (cargo-fuzz /
   libFuzzer) sur le chemin d'ouverture réel (`Vault::open`) et le fichier clé.
 - **CSP Tauri** : test de `app/src-tauri/tauri.conf.json` (aucun
@@ -72,7 +77,10 @@ Prérequis locaux : `cargo install --locked cargo-audit cargo-deny`,
   et KDF démesurés rejetés proprement).
 - Écriture atomique des coffres (fichier temporaire + renommage), backup
   atomique `.bak` de la version précédente et permissions propriétaire `0600`
-  (coffre, backup et fichiers clés générés).
+  (coffre, backup, fichiers clés générés, exports explicites, réglages).
+- Aucune requête réseau dans cette version (la vérification de fuites HIBP
+  opt-in est différée à une version ultérieure) ; les exports en clair sont
+  toujours une action explicite de l'utilisateur.
 - CSP stricte dans l'application (scripts inline hashés par Tauri, aucun
   `'unsafe-inline'`).
 - Zéro télémétrie, zéro analytics tiers.

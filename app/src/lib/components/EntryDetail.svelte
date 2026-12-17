@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { EntryDetails } from "$lib/types";
+  import type { EntryDetails, TotpStatus } from "$lib/types";
+  import * as api from "$lib/api";
   import { copyWithAutoClear } from "$lib/clipboard";
   import { domainFromUrl, initials, toneFor } from "$lib/format";
   import Icon from "./Icon.svelte";
@@ -10,20 +11,87 @@
     onedit,
     ondelete,
     onback,
+    onfavorite,
+    onrestorehistory,
+    onattachmentadd,
+    onattachmentexport,
+    onattachmentremove,
   }: {
     details: EntryDetails;
     onedit: () => void;
     ondelete: () => void;
     onback?: () => void;
+    onfavorite: () => void;
+    onrestorehistory: (index: number) => void;
+    onattachmentadd: () => void;
+    onattachmentexport: (name: string) => void;
+    onattachmentremove: (name: string) => void;
   } = $props();
 
   let showPassword = $state(false);
   let copied = $state("");
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealedFields = $state<Record<string, boolean>>({});
+  let totp = $state<TotpStatus | null>(null);
+  let totpError = $state("");
 
   onDestroy(() => {
     if (copyTimer) clearTimeout(copyTimer);
   });
+
+  // Récupère le code TOTP courant et le rafraîchit chaque seconde.
+  $effect(() => {
+    const hasOtp = Boolean(details.otp);
+    const uuid = details.info.uuid;
+    if (!hasOtp) {
+      totp = null;
+      totpError = "";
+      return;
+    }
+    totp = null;
+    totpError = "";
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const status = await api.entryTotp(uuid);
+        if (!cancelled) {
+          totp = status;
+          totpError = "";
+        }
+      } catch (e) {
+        if (!cancelled) {
+          totp = null;
+          totpError = String(e);
+        }
+      }
+    };
+    refresh();
+    const interval = setInterval(refresh, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  });
+
+  function toggleFieldReveal(name: string) {
+    revealedFields = {
+      ...revealedFields,
+      [name]: !revealedFields[name],
+    };
+  }
+
+  function fieldValue(field: { value: string; protected: boolean; name: string }) {
+    if (field.protected && !revealedFields[field.name]) {
+      return "•".repeat(Math.min(field.value.length, 24)) || "—";
+    }
+    return field.value || "—";
+  }
+
+  function formatBytes(size: number) {
+    if (size < 1024) return `${size} o`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} Ko`;
+    return `${(size / (1024 * 1024)).toFixed(1)} Mio`;
+  }
 
   const initial = $derived(initials(details.info.title));
   const domain = $derived(domainFromUrl(details.info.url));
@@ -58,7 +126,11 @@
         ? "Identifiant copié dans le presse-papiers."
         : copied === "url"
           ? "URL copiée dans le presse-papiers."
-          : "",
+          : copied === "otp"
+            ? "Code TOTP copié dans le presse-papiers."
+            : copied === "custom"
+              ? "Valeur du champ copiée dans le presse-papiers."
+              : "",
   );
 
   async function copy(value: string, what: string) {
@@ -99,6 +171,21 @@
       <div class="detail-toolbar__actions">
         <button
           class="icon-btn"
+          class:icon-btn--tonal={details.info.favorite}
+          type="button"
+          title={details.info.favorite
+            ? "Retirer des favoris"
+            : "Ajouter aux favoris"}
+          aria-label={details.info.favorite
+            ? "Retirer des favoris"
+            : "Ajouter aux favoris"}
+          aria-pressed={details.info.favorite}
+          onclick={onfavorite}
+        >
+          <Icon name="star" fill={details.info.favorite} class="icon--sm" />
+        </button>
+        <button
+          class="icon-btn"
           type="button"
           title="Modifier l’entrée"
           aria-label="Modifier l’entrée"
@@ -135,6 +222,12 @@
         </span>
       {:else}
         <span class="tag"><Icon name="folder" class="icon--xs" />Racine</span>
+      {/if}
+      {#each details.info.tags as tag (tag)}
+        <span class="tag">#{tag}</span>
+      {/each}
+      {#if details.info.favorite}
+        <span class="tag"><Icon name="star" fill class="icon--xs" />Favori</span>
       {/if}
     </div>
 
@@ -259,6 +352,110 @@
       </div>
     </section>
 
+    {#if details.custom_fields.length > 0}
+      <section class="detail-section" aria-label="Champs personnalisés">
+        <h3 class="section-title">Champs personnalisés</h3>
+        <div class="cred-panel">
+          {#each details.custom_fields as field (field.name)}
+            <div class="cred-row">
+              <span class="cred-row__label" title={field.name}>{field.name}</span>
+              <div class="cred-row__value">
+                <span
+                  class="cred-row__text"
+                  class:mono={!field.protected || revealedFields[field.name]}
+                  class:cred-row__text--secret={field.protected}
+                  class:is-revealed={!field.protected ||
+                    revealedFields[field.name]}
+                  title={field.protected && !revealedFields[field.name]
+                    ? "Valeur protégée"
+                    : field.value}>{fieldValue(field)}</span
+                >
+                <div class="cred-row__actions">
+                  {#if field.protected}
+                    <button
+                      class="icon-btn"
+                      type="button"
+                      title={revealedFields[field.name]
+                        ? "Masquer la valeur"
+                        : "Afficher la valeur"}
+                      aria-label={revealedFields[field.name]
+                        ? "Masquer la valeur"
+                        : "Afficher la valeur"}
+                      aria-pressed={Boolean(revealedFields[field.name])}
+                      onclick={() => toggleFieldReveal(field.name)}
+                    >
+                      <Icon
+                        name={revealedFields[field.name] ? "eye-off" : "eye"}
+                        class="icon--sm"
+                      />
+                    </button>
+                  {/if}
+                  <button
+                    class="icon-btn"
+                    type="button"
+                    title="Copier la valeur"
+                    aria-label="Copier la valeur du champ"
+                    disabled={!field.value}
+                    onclick={() => copy(field.value, "custom")}
+                  >
+                    <Icon
+                      name={copied === "custom" ? "check" : "copy"}
+                      class="icon--sm"
+                    />
+                  </button>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if details.otp}
+      <section class="detail-section" aria-label="Code à usage unique">
+        <h3 class="section-title">TOTP</h3>
+        <div class="totp-panel">
+          {#if totpError}
+            <p class="cred-none">{totpError}</p>
+          {:else if totp}
+            <div class="totp-head">
+              <div class="totp-identity">
+                <strong>{totp.issuer || "Code à usage unique"}</strong>
+                <span>{totp.label}</span>
+              </div>
+              <button
+                class="icon-btn"
+                type="button"
+                title="Copier le code TOTP"
+                aria-label="Copier le code TOTP"
+                onclick={() => copy(totp?.code ?? "", "otp")}
+              >
+                <Icon
+                  name={copied === "otp" ? "check" : "copy"}
+                  class="icon--sm"
+                />
+              </button>
+            </div>
+            <code class="totp-code"
+              >{totp.code.slice(0, Math.ceil(totp.digits / 2))}&thinsp;{totp.code.slice(
+                Math.ceil(totp.digits / 2),
+              )}</code
+            >
+            <div class="totp-meta">
+              <progress
+                max={totp.period}
+                value={totp.valid_for}
+                aria-label="Temps restant avant le prochain code"
+              ></progress>
+              <span>{totp.valid_for} s</span>
+            </div>
+          {:else}
+            <p class="cred-none">Calcul du code…</p>
+          {/if}
+        </div>
+      </section>
+    {/if}
+
     {#if strength}
       <section class="detail-section" aria-label="Sécurité">
         <h3 class="section-title">Sécurité</h3>
@@ -290,6 +487,87 @@
         <p class="notes-text cred-none">Aucune note pour cette entrée.</p>
       {/if}
     </section>
+
+    <section class="detail-section" aria-label="Pièces jointes">
+      <div class="section-head">
+        <h3 class="section-title">Pièces jointes</h3>
+        <button
+          class="btn btn--outlined btn--sm"
+          type="button"
+          onclick={onattachmentadd}
+        >
+          <Icon name="attachment" class="icon--sm" />Ajouter
+        </button>
+      </div>
+      {#if details.attachments.length === 0}
+        <p class="notes-text cred-none">Aucune pièce jointe.</p>
+      {:else}
+        <div class="cred-panel">
+          {#each details.attachments as attachment (attachment.name)}
+            <div class="cred-row">
+              <span class="cred-row__label attach-name" title={attachment.name}
+                ><Icon name="attachment" class="icon--xs" />{attachment.name}</span
+              >
+              <div class="cred-row__value">
+                <span class="cred-row__text muted"
+                  >{formatBytes(attachment.size)}{attachment.protected
+                    ? " · protégé"
+                    : ""}</span
+                >
+                <div class="cred-row__actions">
+                  <button
+                    class="icon-btn"
+                    type="button"
+                    title="Exporter la pièce jointe"
+                    aria-label="Exporter la pièce jointe"
+                    onclick={() => onattachmentexport(attachment.name)}
+                  >
+                    <Icon name="download" class="icon--sm" />
+                  </button>
+                  <button
+                    class="icon-btn danger"
+                    type="button"
+                    title="Supprimer la pièce jointe"
+                    aria-label="Supprimer la pièce jointe"
+                    onclick={() => onattachmentremove(attachment.name)}
+                  >
+                    <Icon name="trash" class="icon--sm" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    {#if details.history.length > 0}
+      <section class="detail-section" aria-label="Historique">
+        <h3 class="section-title">Historique ({details.history.length})</h3>
+        <div class="history-list">
+          {#each details.history as item (item.index)}
+            <div class="history-row">
+              <div class="history-main">
+                <strong>{item.title || "(sans titre)"}</strong>
+                <span
+                  >{item.username || "Identifiant non renseigné"}{item.tags.length >
+                  0
+                    ? ` · ${item.tags.map((tag) => `#${tag}`).join(" ")}`
+                    : ""}</span
+                >
+              </div>
+              <button
+                class="btn btn--outlined btn--sm"
+                type="button"
+                onclick={() => onrestorehistory(item.index)}
+              >
+                <Icon name="history" class="icon--sm" />Restaurer
+              </button>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
   </div>
 
   {#if copied}
@@ -681,6 +959,122 @@
     .cred-row__label {
       font-size: 11px;
     }
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+
+  .section-head .section-title {
+    margin-bottom: 0;
+  }
+
+  .totp-panel {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface-container-low);
+  }
+
+  .totp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .totp-identity {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .totp-identity strong {
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .totp-identity span {
+    overflow: hidden;
+    color: var(--on-surface-variant);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .totp-code {
+    font-family: var(--font-mono);
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 1.2;
+  }
+
+  .totp-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--on-surface-variant);
+    font-size: 12px;
+  }
+
+  .totp-meta progress {
+    flex: 1;
+    height: 6px;
+    accent-color: var(--md-sys-color-primary);
+  }
+
+  .attach-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .history-list {
+    display: grid;
+    gap: 8px;
+  }
+
+  .history-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--app-card);
+  }
+
+  .history-main {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .history-main strong {
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .history-main span {
+    overflow: hidden;
+    color: var(--on-surface-variant);
+    font-size: 11.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   @media (max-width: 420px) {

@@ -2,11 +2,15 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AuditReport,
   EntryDetails,
   EntryDraft,
   EntryInfo,
   GroupInfo,
+  ImportReport,
   PasswordOptions,
+  Settings,
+  TotpStatus,
   VaultStatus,
 } from "./types";
 
@@ -45,6 +49,20 @@ export const vaultSave = () => invoke<VaultStatus>("vault_save");
 export const vaultStatus = () =>
   invoke<VaultStatus | null>("vault_status");
 
+export const vaultRekey = (password: string, keyfile: string | null = null) =>
+  invoke<VaultStatus>("vault_rekey", { password, keyfile });
+
+export const vaultRestoreBackup = () =>
+  invoke<VaultStatus>("vault_restore_backup");
+
+export const vaultAudit = () => invoke<AuditReport>("vault_audit");
+
+export const vaultExport = (path: string, format: "json" | "csv") =>
+  invoke<number>("vault_export", { path, format });
+
+export const vaultImport = (path: string, format: "json" | "csv") =>
+  invoke<ImportReport>("vault_import", { path, format });
+
 export const entriesList = () => invoke<EntryInfo[]>("entries_list");
 
 export const entriesSearch = (query: string) =>
@@ -65,6 +83,28 @@ export const entryMove = (uuid: string, group: string) =>
 export const entryDelete = (uuid: string) =>
   invoke<void>("entry_delete", { uuid });
 
+export const entryTotp = (uuid: string) =>
+  invoke<TotpStatus>("entry_totp", { uuid });
+
+export const entryRestoreHistory = (uuid: string, index: number) =>
+  invoke<EntryDetails>("entry_restore_history", { uuid, index });
+
+export const entryAttachmentAdd = (
+  uuid: string,
+  name: string,
+  sourcePath: string,
+) => invoke<EntryDetails>("entry_attachment_add", { uuid, name, sourcePath });
+
+export const entryAttachmentExport = (
+  uuid: string,
+  name: string,
+  targetPath: string,
+) =>
+  invoke<void>("entry_attachment_export", { uuid, name, targetPath });
+
+export const entryAttachmentRemove = (uuid: string, name: string) =>
+  invoke<EntryDetails>("entry_attachment_remove", { uuid, name });
+
 export const groupsList = () => invoke<GroupInfo[]>("groups_list");
 
 export const groupCreate = (path: string) =>
@@ -78,3 +118,8 @@ export const groupDelete = (path: string) =>
 
 export const generatePassword = (options: PasswordOptions) =>
   invoke<string>("generate", { options });
+
+export const settingsGet = () => invoke<Settings>("settings_get");
+
+export const settingsUpdate = (settings: Settings) =>
+  invoke<Settings>("settings_update", { settings });

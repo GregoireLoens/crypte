@@ -11,8 +11,12 @@
 - **Local-first** : ton coffre est un fichier `.kdbx` sur ta machine. Pas de compte, pas de serveur.
 - **Zero-knowledge** : le mot de passe maître (et le fichier clé) ne quittent jamais l'appareil.
 - **Déverrouillage flexible** : par mot de passe maître, par fichier clé, ou les deux (composition KeePass).
-- **Interop KeePass** : format `.kdbx` natif (KeePass 2, KeePassXC).
+- **Complet** : entrées, dossiers, tags/favoris, champs personnalisés, historique, pièces jointes, TOTP, générateur, audit local (mots de passe faibles/réutilisés/anciens), import/export CSV-JSON.
+- **Sûr** : changement de mot de passe/fichier clé (re-chiffrement atomique), backup `.bak` restaurable, verrouillage automatique, presse-papiers effacé automatiquement, permissions `0600`.
+- **Interop KeePass** : format `.kdbx` natif (KeePass 2, KeePassXC), testé en interopérabilité.
 - **Open source** : licence [Apache-2.0](LICENSE).
+
+Guide d’utilisation détaillé : [docs/UTILISATION.md](docs/UTILISATION.md).
 
 ## Stack
 
@@ -36,6 +40,7 @@ crypte/
 │   ├── test-interop.sh    # make interop (échange KDBX avec KeePassXC)
 │   └── fuzz.sh            # make fuzz (cargo-fuzz, 60 s par défaut)
 ├── fuzz/              # cibles cargo-fuzz (hors workspace)
+├── docs/              # guide d'utilisation
 ├── crates/
 │   └── crypte-core/   # cœur Rust : KDBX, CRUD, générateur, tests sécurité
 ├── app/               # application Tauri 2 + frontend Svelte

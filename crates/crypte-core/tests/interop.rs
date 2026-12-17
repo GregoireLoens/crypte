@@ -6,13 +6,14 @@
 //!   `cargo test -p crypte-core --test interop -- --ignored --nocapture`
 //! ou `make interop`.
 
+use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 use secrecy::SecretString;
 
 use crypte_core::keyfile::{generate_keyfile, KeyFile};
-use crypte_core::vault::{Credentials, EntryDraft, Vault};
+use crypte_core::vault::{Credentials, CustomField, EntryDraft, Vault};
 
 fn cli() -> String {
     std::env::var("KEEPASSXC_CLI").unwrap_or_else(|_| "keepassxc-cli".to_string())
@@ -82,6 +83,7 @@ fn crypte_vault_is_readable_and_editable_with_keepassxc() {
                     password: Some("gh-secret-interop".into()),
                     url: Some("https://github.com".into()),
                     notes: Some("cree par crypte".into()),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -229,6 +231,7 @@ fn keepassxc_vault_is_readable_and_writable_by_crypte() {
                 password: Some("pw-crypte-interop".into()),
                 url: None,
                 notes: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -327,4 +330,95 @@ fn keyfile_and_password_interop_with_keepassxc() {
     assert_eq!(details.info.title, "Combo XC");
     assert_eq!(details.info.username.as_deref(), Some("bob"));
     assert_eq!(details.password.as_deref(), Some("combo-secret"));
+}
+
+#[test]
+#[ignore = "requiert keepassxc-cli"]
+fn rich_entry_attachments_and_rekey_interop_with_keepassxc() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("riche.kdbx");
+    let db = path.to_str().unwrap();
+    let master = "master-pw-riche";
+    let otp = "otpauth://totp/Crypte:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=30&digits=8&issuer=Crypte";
+
+    let uuid = {
+        let mut vault = Vault::create(&path, pw(master)).unwrap();
+        let uuid = vault
+            .add_entry(
+                "Internet",
+                EntryDraft {
+                    title: "Riche".into(),
+                    username: Some("alice".into()),
+                    password: Some("pw-riche".into()),
+                    url: Some("https://riche.example".into()),
+                    notes: Some("note riche".into()),
+                    tags: Some(vec!["dev".into(), "pro".into()]),
+                    custom_fields: Some(vec![
+                        CustomField {
+                            name: "Compte".into(),
+                            value: "perso".into(),
+                            protected: false,
+                        },
+                        CustomField {
+                            name: "PIN".into(),
+                            value: "1234".into(),
+                            protected: true,
+                        },
+                    ]),
+                    otp: Some(otp.into()),
+                    favorite: Some(true),
+                },
+            )
+            .unwrap();
+        vault
+            .add_attachment(uuid, "piece.txt", b"contenu-piece-jointe".to_vec())
+            .unwrap();
+        vault.save().unwrap();
+        uuid
+    };
+
+    // Champs personnalisés et TOTP visibles dans KeePassXC.
+    let shown = ok(
+        &["show", "-q", "-s", "--all", db, "Internet/Riche"],
+        &format!("{master}\n"),
+    );
+    assert!(shown.contains("Compte"), "show --all :\n{shown}");
+    assert!(shown.contains("perso"), "show --all :\n{shown}");
+    assert!(shown.contains("PIN"), "show --all :\n{shown}");
+    assert!(shown.contains("1234"), "show --all :\n{shown}");
+    assert!(shown.contains("otpauth://"), "show --all :\n{shown}");
+
+    // La pièce jointe est exportable par KeePassXC avec le bon contenu.
+    let export = dir.path().join("piece-exportee.txt");
+    ok(
+        &[
+            "attachment-export",
+            "-q",
+            db,
+            "Internet/Riche",
+            "piece.txt",
+            export.to_str().unwrap(),
+        ],
+        &format!("{master}\n"),
+    );
+    assert_eq!(fs::read(&export).unwrap(), b"contenu-piece-jointe");
+
+    // Rekey : KeePassXC n'ouvre plus avec l'ancien mot de passe, mais avec le nouveau.
+    {
+        let mut vault = Vault::open(&path, pw(master)).unwrap();
+        vault
+            .rekey(Credentials::default().with_password(pw("nouveau-master-pw")))
+            .unwrap();
+        assert!(vault.totp(uuid).is_ok());
+    }
+    let old = keepassxc(
+        &["show", "-q", "-s", "-a", "Title", db, "Internet/Riche"],
+        &format!("{master}\n"),
+    );
+    assert!(!old.success, "l'ancien mot de passe ouvre encore le coffre");
+    let shown = ok(
+        &["show", "-q", "-s", "--all", db, "Internet/Riche"],
+        "nouveau-master-pw\n",
+    );
+    assert!(shown.contains("Compte"), "show après rekey :\n{shown}");
 }
