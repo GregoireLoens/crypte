@@ -34,8 +34,9 @@ describe("EntryList", () => {
     });
 
     expect(screen.getByText("GitHub")).toBeInTheDocument();
-    expect(screen.getByText("TOTP")).toBeInTheDocument();
-    expect(container.querySelectorAll(".entry-name .icon")).toHaveLength(1);
+    expect(screen.getByText("TOTP activé")).toBeInTheDocument();
+    expect(container.querySelectorAll(".entry-flags .entry-flag--fav")).toHaveLength(1);
+    expect(container.querySelectorAll(".entry-flag--warn")).toHaveLength(0);
 
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(2);
@@ -43,10 +44,24 @@ describe("EntryList", () => {
     expect(onselect).toHaveBeenCalledWith("u1");
   });
 
+  it("signale les entrées à vérifier", () => {
+    const { container } = render(EntryList, {
+      props: {
+        entries,
+        selected: null,
+        onselect: vi.fn(),
+        reviewIds: new Set(["u2"]),
+      },
+    });
+    expect(container.querySelectorAll(".entry-flag--warn")).toHaveLength(1);
+    expect(screen.getByText("À vérifier")).toBeInTheDocument();
+  });
+
   it("affiche l'état vide", () => {
-    render(EntryList, {
+    const { container } = render(EntryList, {
       props: { entries: [], selected: null, onselect: vi.fn() },
     });
-    expect(screen.getByText("Aucune entrée")).toBeInTheDocument();
+    expect(container.querySelectorAll(".entry-item")).toHaveLength(0);
+    expect(container.querySelectorAll(".empty-state")).toHaveLength(0);
   });
 });

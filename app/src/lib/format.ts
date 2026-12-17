@@ -44,3 +44,40 @@ export function domainFromUrl(raw: string | null | undefined): string {
     return value;
   }
 }
+
+/** URL http(s) sûre pour un lien, ou `null` si le schéma n'est pas autorisé. */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  try {
+    const url = new URL(normalizeUrl(value));
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const relativeFormatter = new Intl.RelativeTimeFormat("fr-FR", {
+  numeric: "auto",
+});
+
+/** Date relative en français depuis un timestamp Unix (secondes). */
+export function relativeDate(seconds: number | null | undefined): string {
+  if (!seconds) return "Jamais";
+  const date = new Date(seconds * 1000);
+  const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const abs = Math.abs(diffSeconds);
+  if (abs < 60) return "à l’instant";
+  if (abs < 3600) return relativeFormatter.format(Math.round(diffSeconds / 60), "minute");
+  if (abs < 86400) return relativeFormatter.format(Math.round(diffSeconds / 3600), "hour");
+  if (abs < 2_592_000) {
+    return relativeFormatter.format(Math.round(diffSeconds / 86400), "day");
+  }
+  return date.toLocaleDateString("fr-FR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}

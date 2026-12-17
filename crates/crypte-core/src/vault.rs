@@ -111,6 +111,8 @@ pub struct EntryInfo {
     pub tags: Vec<String>,
     pub favorite: bool,
     pub has_totp: bool,
+    /// Dernière modification (timestamp Unix en secondes).
+    pub last_modified: Option<i64>,
 }
 
 /// Champ personnalisé d'une entrée (protégé ou non).
@@ -583,6 +585,10 @@ impl Vault {
             has_totp: entry
                 .get_raw_otp_value()
                 .is_some_and(|v| !v.trim().is_empty()),
+            last_modified: entry
+                .times
+                .last_modification
+                .map(|time| time.and_utc().timestamp()),
         }
     }
 

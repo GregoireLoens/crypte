@@ -40,6 +40,8 @@ export interface EntryInfo {
   tags: string[];
   favorite: boolean;
   has_totp: boolean;
+  /** Dernière modification (timestamp Unix en secondes). */
+  last_modified?: number | null;
 }
 
 export interface EntryDetails {
@@ -86,6 +88,7 @@ export interface PasswordOptions {
   upper: boolean;
   digits: boolean;
   symbols: boolean;
+  avoid_ambiguous: boolean;
 }
 
 export interface Settings {

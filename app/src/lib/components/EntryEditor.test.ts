@@ -40,7 +40,9 @@ describe("EntryEditor", () => {
       target: { value: "note" },
     });
 
-    await fireEvent.click(screen.getByRole("button", { name: /Ajouter/i }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Ajouter un champ/i }),
+    );
     await fireEvent.input(
       screen.getByLabelText("Nom du champ personnalisé"),
       { target: { value: "Compte" } },
@@ -49,7 +51,7 @@ describe("EntryEditor", () => {
       screen.getByLabelText("Valeur du champ personnalisé"),
       { target: { value: "perso" } },
     );
-    await fireEvent.click(screen.getByLabelText(/Marquer comme favori/i));
+    await fireEvent.click(screen.getByLabelText(/Ajouter aux favoris/i));
 
     const form = container.querySelector("form");
     expect(form).not.toBeNull();

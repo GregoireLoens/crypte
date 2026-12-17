@@ -18,6 +18,11 @@
 
 Guide d’utilisation détaillé : [docs/UTILISATION.md](docs/UTILISATION.md).
 
+Interface et design system synchronisés avec le projet OpenDesign
+« crypte design » (tokens Material 3, logos, polices et composants communs) :
+`app/src/lib/design/tokens.css`, `app/src/app.css`, `app/static/logo/`,
+`app/static/fonts/`.
+
 ## Stack
 
 | Couche | Technologie |

@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
-import SettingsDialog from "./SettingsDialog.svelte";
+import SettingsView from "./SettingsView.svelte";
 import type { AuditReport, Settings, VaultStatus } from "$lib/types";
 
 const api = vi.hoisted(() => ({
   settingsUpdate: vi.fn(),
-  vaultAudit: vi.fn(),
   vaultRekey: vi.fn(),
   vaultRestoreBackup: vi.fn(),
   vaultExport: vi.fn(),
@@ -46,30 +45,30 @@ const emptyReport: AuditReport = {
   without_totp: 0,
 };
 
-function renderDialog(overrides: Partial<Settings> = {}) {
+function renderView(overrides: Partial<Settings> = {}) {
   const onsettingsupdated = vi.fn();
   const onvaultchanged = vi.fn().mockResolvedValue(undefined);
-  const onselectentry = vi.fn();
-  const onclose = vi.fn();
-  const utils = render(SettingsDialog, {
+  const onlocknow = vi.fn();
+  const onviewreview = vi.fn();
+  const utils = render(SettingsView, {
     props: {
       settings: { ...defaults, ...overrides },
       vaultStatus: status,
-      onclose,
+      auditReport: emptyReport,
       onsettingsupdated,
       onvaultchanged,
-      onselectentry,
+      onlocknow,
+      onviewreview,
     },
   });
-  return { ...utils, onsettingsupdated, onvaultchanged, onselectentry, onclose };
+  return { ...utils, onsettingsupdated, onvaultchanged, onlocknow, onviewreview };
 }
 
-describe("SettingsDialog", () => {
+describe("SettingsView", () => {
   beforeEach(() => {
     for (const fn of Object.values(api)) fn.mockReset();
     dialog.open.mockReset();
     dialog.save.mockReset();
-    api.vaultAudit.mockResolvedValue(emptyReport);
     api.settingsUpdate.mockImplementation(async (settings) => settings);
     api.vaultRekey.mockResolvedValue(status);
     api.vaultRestoreBackup.mockResolvedValue(status);
@@ -84,34 +83,42 @@ describe("SettingsDialog", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
-  it("enregistre les réglages généraux validés", async () => {
-    const { onsettingsupdated } = renderDialog();
-    await waitFor(() => expect(api.vaultAudit).toHaveBeenCalled());
+  it("enregistre les réglages généraux à chaque changement", async () => {
+    const { onsettingsupdated } = renderView();
 
-    await fireEvent.change(screen.getByLabelText(/Effacement du presse-papiers/i), {
-      target: { value: "60" },
-    });
     await fireEvent.change(screen.getByLabelText(/Verrouillage automatique/i), {
       target: { value: "15" },
     });
+    await waitFor(() => {
+      expect(api.settingsUpdate).toHaveBeenCalledWith({
+        clipboard_clear_seconds: 20,
+        auto_lock_minutes: 15,
+        clear_clipboard_on_lock: true,
+      });
+    });
+    expect(onsettingsupdated).toHaveBeenCalled();
+
+    await fireEvent.change(
+      screen.getByLabelText(/Délai d’effacement du presse-papiers/i),
+      { target: { value: "60" } },
+    );
+    await waitFor(() => {
+      expect(api.settingsUpdate).toHaveBeenLastCalledWith({
+        clipboard_clear_seconds: 60,
+        auto_lock_minutes: 15,
+        clear_clipboard_on_lock: true,
+      });
+    });
+
     await fireEvent.click(
       screen.getByLabelText(/Effacer le presse-papiers au verrouillage/i),
     );
-    await fireEvent.click(
-      screen.getByRole("button", { name: /Enregistrer les réglages/i }),
-    );
-
     await waitFor(() => {
-      expect(api.settingsUpdate).toHaveBeenCalledWith({
+      expect(api.settingsUpdate).toHaveBeenLastCalledWith({
         clipboard_clear_seconds: 60,
         auto_lock_minutes: 15,
         clear_clipboard_on_lock: false,
       });
-    });
-    expect(onsettingsupdated).toHaveBeenCalledWith({
-      clipboard_clear_seconds: 60,
-      auto_lock_minutes: 15,
-      clear_clipboard_on_lock: false,
     });
     expect(screen.getByRole("status")).toHaveTextContent(
       /Réglages enregistrés/i,
@@ -119,14 +126,12 @@ describe("SettingsDialog", () => {
   });
 
   it("change les facteurs de protection et restaure le backup", async () => {
-    const { onvaultchanged } = renderDialog();
-    await fireEvent.click(
-      screen.getByRole("tab", { name: /Sécurité/i }),
-    );
+    const { onvaultchanged } = renderView();
 
-    await fireEvent.input(screen.getByLabelText(/Nouveau mot de passe maître/i), {
-      target: { value: "nouveau-pw" },
-    });
+    await fireEvent.input(
+      screen.getByLabelText(/Nouveau mot de passe maître/i),
+      { target: { value: "nouveau-pw" } },
+    );
     await fireEvent.input(screen.getByLabelText(/Confirmer le mot de passe/i), {
       target: { value: "nouveau-pw" },
     });
@@ -147,19 +152,19 @@ describe("SettingsDialog", () => {
     );
     await waitFor(() => expect(api.vaultRestoreBackup).toHaveBeenCalled());
     expect(onvaultchanged).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /Sauvegarde restaurée/i,
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /Sauvegarde restaurée/i,
+      ),
     );
   });
 
   it("refuse des mots de passe différents", async () => {
-    renderDialog();
-    await fireEvent.click(
-      screen.getByRole("tab", { name: /Sécurité/i }),
+    renderView();
+    await fireEvent.input(
+      screen.getByLabelText(/Nouveau mot de passe maître/i),
+      { target: { value: "a" } },
     );
-    await fireEvent.input(screen.getByLabelText(/Nouveau mot de passe maître/i), {
-      target: { value: "a" },
-    });
     await fireEvent.input(screen.getByLabelText(/Confirmer le mot de passe/i), {
       target: { value: "b" },
     });
@@ -173,10 +178,7 @@ describe("SettingsDialog", () => {
   });
 
   it("exporte et importe avec rapport", async () => {
-    const { onvaultchanged } = renderDialog();
-    await fireEvent.click(
-      screen.getByRole("tab", { name: /Import \/ Export/i }),
-    );
+    const { onvaultchanged } = renderView();
 
     await fireEvent.click(
       screen.getByRole("button", { name: /Exporter en JSON/i }),
@@ -201,12 +203,12 @@ describe("SettingsDialog", () => {
     });
   });
 
-  it("affiche l'audit local et permet d'ouvrir une entrée signalée", async () => {
-    api.vaultAudit.mockResolvedValue({
+  it("affiche l'audit, ouvre la vue À vérifier et verrouille", async () => {
+    const report: AuditReport = {
       total_entries: 3,
       weak: [
         {
-          uuid: "u-faible",
+          uuid: "u1",
           title: "Faible",
           username: "alice",
           group: "Internet",
@@ -219,7 +221,7 @@ describe("SettingsDialog", () => {
           count: 2,
           entries: [
             {
-              uuid: "u-r1",
+              uuid: "u2",
               title: "Réutilisé 1",
               username: null,
               group: "Banque",
@@ -227,7 +229,7 @@ describe("SettingsDialog", () => {
               length: 24,
             },
             {
-              uuid: "u-r2",
+              uuid: "u3",
               title: "Réutilisé 2",
               username: null,
               group: "Banque",
@@ -239,18 +241,39 @@ describe("SettingsDialog", () => {
       ],
       old: [],
       without_totp: 2,
+    };
+    const onviewreview = vi.fn();
+    const onlocknow = vi.fn();
+    render(SettingsView, {
+      props: {
+        settings: defaults,
+        vaultStatus: status,
+        auditReport: report,
+        onsettingsupdated: vi.fn(),
+        onvaultchanged: vi.fn(),
+        onlocknow,
+        onviewreview,
+      },
     });
-    const { onselectentry, onclose } = renderDialog();
-    await fireEvent.click(screen.getByRole("tab", { name: /Audit/i }));
-    await waitFor(() => {
-      expect(screen.getByText(/Mots de passe faibles \(1\)/)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/Mots de passe réutilisés \(1 groupe\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 faible\(s\), 1 mot\(s\) de passe réutilisé\(s\)/),
+    ).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /Voir/i }));
+    expect(onviewreview).toHaveBeenCalled();
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Verrouiller/i }),
+    );
+    expect(onlocknow).toHaveBeenCalled();
     expect(screen.getByText(/Have I Been Pwned/i)).toBeInTheDocument();
+  });
 
-    const weakRow = screen.getByRole("button", { name: /Faible/ });
-    await fireEvent.click(weakRow);
-    expect(onselectentry).toHaveBeenCalledWith("u-faible");
-    expect(onclose).toHaveBeenCalled();
+  it("change le thème via les cartes Apparence", async () => {
+    renderView();
+    const dark = screen.getByRole("radio", { name: /Sombre/i });
+    await fireEvent.click(dark);
+    expect(document.documentElement.dataset.scheme).toBe("encre");
+    const light = screen.getByRole("radio", { name: /Clair/i });
+    await fireEvent.click(light);
+    expect(document.documentElement.dataset.scheme).toBe("calcaire");
   });
 });

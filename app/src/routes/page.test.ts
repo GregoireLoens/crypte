@@ -196,7 +196,7 @@ describe("page principale", () => {
       target: { value: "bob" },
     });
     await fireEvent.click(
-      screen.getByRole("button", { name: /^Enregistrer$/i }),
+      screen.getByRole("button", { name: /Ajouter au coffre/i }),
     );
 
     await waitFor(() => expect(api.entryAdd).toHaveBeenCalled());
@@ -222,17 +222,56 @@ describe("page principale", () => {
     ).toBeInTheDocument();
   });
 
-  it("ouvre le dialogue Réglages & sécurité", async () => {
+  it("ouvre la vue Réglages & sécurité", async () => {
     render(Page);
     await screen.findByText("GitHub");
-    await fireEvent.click(
-      screen.getByRole("button", {
-        name: "Réglages et sécurité du coffre",
-      }),
-    );
+    await fireEvent.click(screen.getByTitle("Réglages"));
     expect(
-      await screen.findByRole("heading", { name: /Réglages & sécurité/i }),
+      await screen.findByRole("heading", { name: "Apparence" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /Facteurs de protection/i }),
     ).toBeInTheDocument();
     expect(api.vaultAudit).toHaveBeenCalled();
+  });
+
+  it("affiche les favoris, l'audit et la palette de commandes", async () => {
+    const reviewEntry: EntryInfo = {
+      ...entry,
+      uuid: "33333333-3333-4333-8333-333333333333",
+      title: "Faible",
+      favorite: true,
+      last_modified: Math.floor(Date.now() / 1000),
+    };
+    currentEntries = [entry, reviewEntry];
+    api.vaultAudit.mockResolvedValue({
+      total_entries: 2,
+      weak: [
+        {
+          uuid: reviewEntry.uuid,
+          title: "Faible",
+          username: "alice",
+          group: "Internet",
+          score: 1,
+          length: 8,
+        },
+      ],
+      reused: [],
+      old: [],
+      without_totp: 2,
+    });
+    render(Page);
+    await screen.findByText("Faible");
+    expect(screen.getByTitle("Favoris").textContent).toContain("Favoris");
+    await fireEvent.click(screen.getByTitle("À vérifier"));
+    expect(screen.getAllByRole("button", { name: /Faible/ }).length).toBeGreaterThan(0);
+    await fireEvent.click(screen.getByTitle("Récents"));
+    expect(screen.getAllByText("Faible").length).toBeGreaterThan(0);
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Rechercher une entrée/ }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Palette de commandes" }),
+    ).toBeInTheDocument();
   });
 });

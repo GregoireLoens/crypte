@@ -6,10 +6,17 @@ use secrecy::SecretString;
 
 use crate::error::{Error, Result};
 
-const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz"; // sans `l` (ambigu avec 1)
-const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans `I`, `O` (ambigus)
-const DIGITS: &[u8] = b"23456789"; // sans 0, 1 (ambigus)
-const SYMBOLS: &[u8] = b"!#$%&()*+,-.:;=?@[]^{}~";
+const LOWER_ALL: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+const LOWER_SAFE: &[u8] = b"abcdefghijkmnopqrstuvwxyz"; // sans `l` (ambigu avec 1)
+const UPPER_ALL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const UPPER_SAFE: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans `I`, `O` (ambigus)
+const DIGITS_ALL: &[u8] = b"0123456789";
+const DIGITS_SAFE: &[u8] = b"23456789"; // sans 0, 1 (ambigus)
+const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.?";
+
+fn default_avoid_ambiguous() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PasswordOptions {
@@ -18,6 +25,8 @@ pub struct PasswordOptions {
     pub upper: bool,
     pub digits: bool,
     pub symbols: bool,
+    #[serde(default = "default_avoid_ambiguous")]
+    pub avoid_ambiguous: bool,
 }
 
 impl Default for PasswordOptions {
@@ -28,6 +37,7 @@ impl Default for PasswordOptions {
             upper: true,
             digits: true,
             symbols: true,
+            avoid_ambiguous: true,
         }
     }
 }
@@ -35,14 +45,19 @@ impl Default for PasswordOptions {
 impl PasswordOptions {
     fn alphabet(&self) -> Vec<u8> {
         let mut a = Vec::new();
+        let (lower, upper, digits) = if self.avoid_ambiguous {
+            (LOWER_SAFE, UPPER_SAFE, DIGITS_SAFE)
+        } else {
+            (LOWER_ALL, UPPER_ALL, DIGITS_ALL)
+        };
         if self.lower {
-            a.extend_from_slice(LOWER);
+            a.extend_from_slice(lower);
         }
         if self.upper {
-            a.extend_from_slice(UPPER);
+            a.extend_from_slice(upper);
         }
         if self.digits {
-            a.extend_from_slice(DIGITS);
+            a.extend_from_slice(digits);
         }
         if self.symbols {
             a.extend_from_slice(SYMBOLS);
@@ -111,18 +126,33 @@ mod tests {
             upper: false,
             digits: false,
             symbols: false,
+            ..Default::default()
         };
         let pw = generate_password(&opts).unwrap();
         assert!(pw
             .expose_secret()
             .chars()
-            .all(|c| LOWER.contains(&(c as u8))));
+            .all(|c| LOWER_SAFE.contains(&(c as u8))));
     }
 
     #[test]
     fn ambiguous_chars_excluded() {
         let pw = generate_password(&PasswordOptions::default()).unwrap();
         assert!(!pw.expose_secret().contains(['l', 'I', 'O', '0', '1']));
+    }
+
+    #[test]
+    fn ambiguous_chars_allowed_when_configured() {
+        let opts = PasswordOptions {
+            avoid_ambiguous: false,
+            ..Default::default()
+        };
+        let alphabet = opts.alphabet();
+        assert!(alphabet.contains(&b'l'));
+        assert!(alphabet.contains(&b'I'));
+        assert!(alphabet.contains(&b'O'));
+        assert!(alphabet.contains(&b'0'));
+        assert!(alphabet.contains(&b'1'));
     }
 
     #[test]
@@ -133,6 +163,7 @@ mod tests {
             upper: false,
             digits: true,
             symbols: false,
+            ..Default::default()
         };
         let pw = generate_password(&opts).unwrap();
         assert!(pw.expose_secret().chars().all(|c| c.is_ascii_digit()));

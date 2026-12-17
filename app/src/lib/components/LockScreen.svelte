@@ -3,7 +3,7 @@
   import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
   import Icon from "./Icon.svelte";
-  import SchemeSelect from "./SchemeSelect.svelte";
+  import ThemeToggle from "./ThemeToggle.svelte";
 
   let { onUnlocked }: { onUnlocked: () => void } = $props();
 
@@ -258,7 +258,7 @@
         height="58"
         alt="Crypte"
       />
-      <SchemeSelect class="lock-art__theme" />
+      <ThemeToggle class="lock-art__theme" />
     </div>
     <div class="lock-art__body">
       <p class="lock-art__eyebrow">Gestionnaire de mots de passe local-first</p>
@@ -348,9 +348,8 @@
         {/if}
 
         {#if error}
-          <div class="error-banner" role="alert">
-            <Icon name="alert" class="icon--sm" />
-            <span>{error}</span>
+          <div class="form-summary" role="alert">
+            <strong>{error}</strong>
           </div>
         {/if}
 

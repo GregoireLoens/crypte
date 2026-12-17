@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import type { CustomField, EntryDraft, PasswordOptions } from "$lib/types";
   import { generatePassword } from "$lib/api";
   import { copyWithAutoClear } from "$lib/clipboard";
@@ -18,11 +19,18 @@
     onClose: () => void;
   } = $props();
 
-  // Valeurs initiales figées à l'ouverture de la modale (remontée à chaque édition).
+  let dialogEl = $state<HTMLDialogElement | null>(null);
   // svelte-ignore state_referenced_locally
   let group = $state(initialGroup);
   // svelte-ignore state_referenced_locally
-  let draft = $state<EntryDraft>({ ...initial });
+  let draft = $state<EntryDraft>({
+    title: initial.title ?? "",
+    username: initial.username ?? "",
+    password: initial.password ?? "",
+    url: initial.url ?? "",
+    notes: initial.notes ?? "",
+    favorite: initial.favorite ?? false,
+  });
   // svelte-ignore state_referenced_locally
   let tagsInput = $state((initial.tags ?? []).join(", "));
   // svelte-ignore state_referenced_locally
@@ -47,8 +55,37 @@
     upper: true,
     digits: true,
     symbols: true,
+    avoid_ambiguous: true,
   });
   let generated = $state("");
+
+  onMount(() => {
+    const el = dialogEl;
+    if (!el) return;
+    if (typeof el.showModal === "function") {
+      try {
+        el.showModal();
+      } catch {
+        el.setAttribute("open", "");
+      }
+    } else {
+      el.setAttribute("open", "");
+    }
+  });
+
+  function closeDialog() {
+    const el = dialogEl;
+    if (el && el.open && typeof el.close === "function") {
+      el.close();
+      return;
+    }
+    el?.removeAttribute("open");
+    onClose();
+  }
+
+  function onBackdropClick(event: MouseEvent) {
+    if (event.target === dialogEl) closeDialog();
+  }
 
   async function gen() {
     try {
@@ -66,7 +103,7 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!draft.title.trim()) {
+    if (!draft.title?.trim()) {
       error = "Le titre est requis.";
       return;
     }
@@ -99,17 +136,14 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="overlay"
-  role="dialog"
-  aria-modal="true"
+<dialog
+  bind:this={dialogEl}
+  class="dialog"
   aria-labelledby="entry-editor-title"
-  onkeydown={(e) => e.key === "Escape" && onClose()}
-  onclick={(e) => e.target === e.currentTarget && onClose()}
-  tabindex="-1"
+  onclose={onClose}
+  onclick={onBackdropClick}
 >
-  <form class="dialog" onsubmit={submit}>
+  <form class="dialog__form" onsubmit={submit}>
     <div class="dialog__head">
       <div class="dialog__title">
         <p class="eyebrow">Coffre personnel</p>
@@ -125,28 +159,32 @@
         class="icon-btn"
         aria-label="Fermer"
         title="Fermer"
-        onclick={onClose}
+        onclick={closeDialog}
       >
-        <Icon name="x" />
+        <Icon name="close" />
       </button>
     </div>
 
     <div class="dialog__body">
       {#if error}
-        <div class="error-banner" role="alert">
-          <Icon name="alert" class="icon--sm" />
-          <span>{error}</span>
+        <div class="form-summary" role="alert">
+          <strong>{error}</strong>
         </div>
       {/if}
 
       <div class="form-grid">
         <div class="field">
-          <label for="f-title">Nom de l’entrée <span class="req">*</span></label>
+          <label for="f-title"
+            >Nom de l’entrée <span class="req" aria-hidden="true">*</span></label
+          >
           <!-- svelte-ignore a11y_autofocus -->
           <input
             id="f-title"
             type="text"
             placeholder="Ex. GitHub"
+            maxlength="120"
+            required
+            aria-required="true"
             bind:value={draft.title}
             autofocus
           />
@@ -168,6 +206,7 @@
             id="f-user"
             type="text"
             placeholder="Ex. camille@crypte.dev"
+            maxlength="160"
             bind:value={draft.username}
           />
         </div>
@@ -196,7 +235,7 @@
                 onclick={() => (showPassword = !showPassword)}
               >
                 <Icon
-                  name={showPassword ? "eye-off" : "eye"}
+                  name={showPassword ? "visibility_off" : "visibility"}
                   class="icon--sm"
                 />
               </button>
@@ -208,60 +247,93 @@
                 aria-expanded={showGen}
                 onclick={() => (showGen = !showGen)}
               >
-                <Icon name="key" class="icon--sm" />
+                <Icon name="auto_awesome" class="icon--sm" />
               </button>
             </div>
           </div>
         </div>
 
         {#if showGen}
-          <div class="gen field--full">
-            <div class="gen-options">
-              <div class="len">
-                <label class="len-label" for="f-len"
-                  >Longueur : {options.length}</label
-                >
-                <input
-                  id="f-len"
-                  class="md-slider"
-                  type="range"
-                  min="8"
-                  max="64"
-                  bind:value={options.length}
-                />
+          <div class="gen-sheet field--full">
+            <div class="range-field">
+              <div class="range-field__head">
+                <label for="f-len">Longueur</label>
+                <span class="range-value">{options.length}</span>
               </div>
-              <div class="checks">
-                <label class="md-check"
-                  ><input type="checkbox" bind:checked={options.lower} /><span
-                    class="box"><Icon name="check" fill /></span>a-z</label
-                >
-                <label class="md-check"
-                  ><input type="checkbox" bind:checked={options.upper} /><span
-                    class="box"><Icon name="check" fill /></span>A-Z</label
-                >
-                <label class="md-check"
-                  ><input type="checkbox" bind:checked={options.digits} /><span
-                    class="box"><Icon name="check" fill /></span>0-9</label
-                >
-                <label class="md-check"
-                  ><input
+              <input
+                id="f-len"
+                class="range"
+                type="range"
+                min="8"
+                max="64"
+                bind:value={options.length}
+              />
+            </div>
+            <div class="option-list">
+              <div class="option-row">
+                <div>
+                  <span class="option-row__title">Minuscules</span>
+                  <span class="option-row__desc">a–z</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={options.lower} aria-label="Minuscules" />
+                  <span class="switch__track"><span class="switch__thumb"></span></span>
+                </label>
+              </div>
+              <div class="option-row">
+                <div>
+                  <span class="option-row__title">Majuscules</span>
+                  <span class="option-row__desc">A–Z</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={options.upper} aria-label="Majuscules" />
+                  <span class="switch__track"><span class="switch__thumb"></span></span>
+                </label>
+              </div>
+              <div class="option-row">
+                <div>
+                  <span class="option-row__title">Chiffres</span>
+                  <span class="option-row__desc">0–9</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={options.digits} aria-label="Chiffres" />
+                  <span class="switch__track"><span class="switch__thumb"></span></span>
+                </label>
+              </div>
+              <div class="option-row">
+                <div>
+                  <span class="option-row__title">Symboles</span>
+                  <span class="option-row__desc">! @ # $ % &amp; …</span>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={options.symbols} aria-label="Symboles" />
+                  <span class="switch__track"><span class="switch__thumb"></span></span>
+                </label>
+              </div>
+              <div class="option-row">
+                <div>
+                  <span class="option-row__title">Éviter les caractères ambigus</span>
+                  <span class="option-row__desc">0 O l I 1</span>
+                </div>
+                <label class="switch">
+                  <input
                     type="checkbox"
-                    bind:checked={options.symbols}
-                  /><span class="box"><Icon name="check" fill /></span>!@#</label
-                >
-              </div>
-              <div>
-                <button type="button" class="btn btn--tonal btn--sm" onclick={gen}>
-                  <Icon name="key" class="icon--sm" />Générer
-                </button>
+                    bind:checked={options.avoid_ambiguous}
+                    aria-label="Éviter les caractères ambigus"
+                  />
+                  <span class="switch__track"><span class="switch__thumb"></span></span>
+                </label>
               </div>
             </div>
-            {#if generated}
-              <div class="gen-result">
-                <code>{generated}</code>
+            <div class="gen-actions-row">
+              <button type="button" class="btn btn--tonal btn--sm" onclick={gen}>
+                <Icon name="refresh" class="icon--sm" />Générer
+              </button>
+              {#if generated}
+                <code class="gen-result">{generated}</code>
                 <button
                   type="button"
-                  class="btn btn--text btn--sm"
+                  class="btn btn--primary btn--sm"
                   onclick={useGenerated}>Utiliser</button
                 >
                 <button
@@ -269,8 +341,8 @@
                   class="btn btn--outlined btn--sm"
                   onclick={() => copyWithAutoClear(generated)}>Copier</button
                 >
-              </div>
-            {/if}
+              {/if}
+            </div>
           </div>
         {/if}
 
@@ -324,11 +396,11 @@
                   { name: "", value: "", protected: false },
                 ])}
             >
-              <Icon name="plus" class="icon--sm" />Ajouter
+              <Icon name="add" class="icon--sm" />Ajouter un champ
             </button>
           </div>
           {#if customFields.length === 0}
-            <p class="field__hint">Aucun champ personnalisé.</p>
+            <span class="field__hint">Aucun champ personnalisé.</span>
           {:else}
             <div class="custom-list">
               {#each customFields as _, index (index)}
@@ -345,11 +417,13 @@
                     aria-label="Valeur du champ personnalisé"
                     bind:value={customFields[index].value}
                   />
-                  <label class="md-check custom-protected" title="Valeur protégée">
+                  <label class="switch custom-protected" title="Valeur protégée">
                     <input
                       type="checkbox"
                       bind:checked={customFields[index].protected}
-                    /><span class="box"><Icon name="check" fill /></span>Protégé
+                      aria-label="Valeur protégée"
+                    />
+                    <span class="switch__track"><span class="switch__thumb"></span></span>
                   </label>
                   <button
                     class="icon-btn danger"
@@ -361,7 +435,7 @@
                         (_, i) => i !== index,
                       ))}
                   >
-                    <Icon name="trash" class="icon--sm" />
+                    <Icon name="delete" class="icon--sm" />
                   </button>
                 </div>
               {/each}
@@ -369,11 +443,20 @@
           {/if}
         </div>
 
-        <div class="field field--full">
-          <label class="md-check">
-            <input type="checkbox" bind:checked={favorite} /><span class="box"
-              ><Icon name="check" fill /></span
-            >Marquer comme favori
+        <div class="switch-row field--full">
+          <div class="switch-row__text">
+            <label class="switch-row__label" id="favorite-label" for="f-favorite"
+              >Ajouter aux favoris</label
+            >
+            <p class="field__hint">Épingle l’entrée dans votre vue Favoris.</p>
+          </div>
+          <label class="switch">
+            <input
+              id="f-favorite"
+              type="checkbox"
+              bind:checked={favorite}
+              aria-labelledby="favorite-label"
+            /><span class="switch__track"><span class="switch__thumb"></span></span>
           </label>
         </div>
 
@@ -390,17 +473,51 @@
     </div>
 
     <div class="dialog__actions">
-      <button type="button" class="btn btn--text" onclick={onClose}>
+      <button type="button" class="btn btn--text" onclick={closeDialog}>
         Annuler
       </button>
       <button class="btn btn--primary" type="submit" disabled={busy}>
-        {busy ? "…" : "Enregistrer"}
+        {busy ? "…" : isNew ? "Ajouter au coffre" : "Enregistrer"}
       </button>
     </div>
   </form>
-</div>
+</dialog>
 
 <style>
+  .gen-sheet {
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-md);
+    background: var(--surface-container-low);
+  }
+
+  .gen-sheet .range-field {
+    padding-bottom: 10px;
+  }
+
+  .gen-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .gen-result {
+    flex: 1 1 180px;
+    min-width: 0;
+    padding: 9px 10px;
+    overflow-x: auto;
+    border: 1px solid var(--app-border-soft);
+    border-radius: var(--radius-sm);
+    background: var(--app-card);
+    color: var(--on-surface);
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
   .custom-head {
     display: flex;
     align-items: center;
@@ -409,9 +526,9 @@
   }
 
   .custom-title {
-    color: var(--on-surface-variant);
-    font-size: 12px;
-    font-weight: 600;
+    color: var(--on-surface);
+    font-size: 12.5px;
+    font-weight: 650;
   }
 
   .custom-list {
@@ -427,24 +544,21 @@
   }
 
   .custom-row input:not([type="checkbox"]) {
-    min-height: 38px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
     padding: 0 10px;
     border: 1px solid var(--app-control-border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: var(--app-field);
     color: var(--on-surface);
     font-size: 13px;
   }
 
   .custom-row input:not([type="checkbox"]):focus-visible {
+    outline: 0;
     border-color: var(--md-sys-color-primary);
-    outline: none;
     box-shadow: 0 0 0 3px var(--app-ring);
-  }
-
-  .custom-protected {
-    font-size: 12px;
-    white-space: nowrap;
   }
 
   @media (max-width: 560px) {
@@ -455,54 +569,5 @@
     .custom-protected {
       grid-column: 1 / -1;
     }
-  }
-
-  .gen {
-    display: grid;
-    gap: 12px;
-    padding: 14px;
-    border: 1px solid var(--app-border-soft);
-    border-radius: var(--radius-md);
-    background: var(--surface-container-low);
-  }
-
-  .gen-options {
-    display: grid;
-    gap: 10px;
-  }
-
-  .len-label {
-    display: block;
-    margin-bottom: 2px;
-    color: var(--on-surface-variant);
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .checks {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-  }
-
-  .gen-result {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .gen-result code {
-    flex: 1 1 180px;
-    min-width: 0;
-    padding: 10px 12px;
-    overflow-x: auto;
-    border: 1px solid var(--app-border-soft);
-    border-radius: var(--radius-sm);
-    background: var(--app-card);
-    color: var(--on-surface);
-    font-family: var(--font-mono);
-    font-size: 13px;
-    white-space: nowrap;
   }
 </style>

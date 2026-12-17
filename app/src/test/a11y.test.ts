@@ -4,7 +4,7 @@ import axe from "axe-core";
 import EntryEditor from "$lib/components/EntryEditor.svelte";
 import EntryList from "$lib/components/EntryList.svelte";
 import EntryDetail from "$lib/components/EntryDetail.svelte";
-import SettingsDialog from "$lib/components/SettingsDialog.svelte";
+import SettingsView from "$lib/components/SettingsView.svelte";
 import type { EntryDetails, EntryInfo, Settings, VaultStatus } from "$lib/types";
 
 const api = vi.hoisted(() => ({
@@ -147,8 +147,8 @@ describe("accessibilité (axe-core)", () => {
     await expectAccessible(detail.container);
   });
 
-  it("SettingsDialog ne présente pas de violation", async () => {
-    api.vaultAudit.mockResolvedValue({
+  it("SettingsView ne présente pas de violation", async () => {
+    const report = {
       total_entries: 1,
       weak: [
         {
@@ -163,18 +163,18 @@ describe("accessibilité (axe-core)", () => {
       reused: [],
       old: [],
       without_totp: 0,
-    });
-    const { container } = render(SettingsDialog, {
+    };
+    const { container } = render(SettingsView, {
       props: {
         settings,
         vaultStatus: status,
-        onclose: vi.fn(),
+        auditReport: report,
         onsettingsupdated: vi.fn(),
         onvaultchanged: vi.fn(),
-        onselectentry: vi.fn(),
+        onlocknow: vi.fn(),
+        onviewreview: vi.fn(),
       },
     });
-    await waitFor(() => expect(api.vaultAudit).toHaveBeenCalled());
     await expectAccessible(container);
   });
 });

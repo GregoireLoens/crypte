@@ -4,6 +4,7 @@
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
   import type {
+    AuditReport,
     EntryDetails,
     EntryDraft,
     EntryInfo,
@@ -12,20 +13,39 @@
     VaultStatus,
   } from "$lib/types";
   import { clearClipboardNow, setClipboardClearSeconds } from "$lib/clipboard";
+  import { currentScheme, setScheme } from "$lib/theme";
   import Icon from "$lib/components/Icon.svelte";
   import LockScreen from "$lib/components/LockScreen.svelte";
-  import SchemeSelect from "$lib/components/SchemeSelect.svelte";
+  import ThemeToggle from "$lib/components/ThemeToggle.svelte";
   import EntryList from "$lib/components/EntryList.svelte";
   import EntryDetail from "$lib/components/EntryDetail.svelte";
   import EntryEditor from "$lib/components/EntryEditor.svelte";
-  import SettingsDialog from "$lib/components/SettingsDialog.svelte";
+  import GeneratorView from "$lib/components/GeneratorView.svelte";
+  import SettingsView from "$lib/components/SettingsView.svelte";
+  import CommandPalette from "$lib/components/CommandPalette.svelte";
+
+  type View = "vault" | "generator" | "settings";
+  type Filter = "all" | "favorites" | "review" | "recent";
+  type ToastMessage = { message: string; icon?: string; error?: boolean };
+
+  const FILTERS: Filter[] = ["all", "favorites", "review", "recent"];
+  const FILTER_TITLES: Record<Filter, string> = {
+    all: "Toutes les entrées",
+    favorites: "Favoris",
+    review: "À vérifier",
+    recent: "Récents",
+  };
+  const RECENT_WINDOW_SECONDS = 14 * 24 * 60 * 60;
 
   let unlocked = $state(false);
   let status = $state<VaultStatus | null>(null);
   let entries = $state<EntryInfo[]>([]);
   let groups = $state<GroupInfo[]>([]);
+  let auditReport = $state<AuditReport | null>(null);
   let selectedGroup = $state<string | null>(null);
   let query = $state("");
+  let filter = $state<Filter>("all");
+  let view = $state<View>("vault");
   let selected = $state<string | null>(null);
   let details = $state<EntryDetails | null>(null);
   let error = $state("");
@@ -34,22 +54,22 @@
     auto_lock_minutes: 5,
     clear_clipboard_on_lock: true,
   });
-  let showSettings = $state(false);
+  let paletteOpen = $state(false);
+  let toast = $state<ToastMessage | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let lastActivity = Date.now();
   let unlistenClose: (() => void) | null = null;
+  let narrow = $state(false);
+  let detailOpen = $state(false);
+  let generatorTarget = $state("");
 
-  // Création / renommage inline d'un dossier dans le rail.
+  // Création / renommage inline d'un dossier dans la barre latérale.
   let creatingGroup = $state(false);
   let creatingDepth = $state(0);
   let newGroupName = $state("");
   let renamingPath = $state<string | null>(null);
   let renamingName = $state("");
-
-  // Cible de glisser-déposer d'entrée (chemin de groupe, "" = racine).
   let dropTarget = $state<string | null>(null);
-
-  // Vue mono-panneau sous 760 px : liste OU détail, piloté par la sélection.
-  let narrow = $state(false);
 
   // Éditeur
   let editor = $state<
@@ -61,26 +81,249 @@
   const vaultName = $derived(
     status ? (status.path.split(/[\\/]/).pop() ?? status.path) : "",
   );
-
-  const filteredEntries = $derived(
-    selectedGroup === null
-      ? entries
-      : entries.filter(
-          (e) => e.group === selectedGroup || e.group.startsWith(selectedGroup + "/"),
-        ),
+  const vaultInitials = $derived(
+    (vaultName.replace(/\.kdbx$/i, "").slice(0, 2) || "CR").toUpperCase(),
   );
 
   const listTitle = $derived(
-    selectedGroup === null
-      ? "Toutes les entrées"
-      : (selectedGroup.split("/").pop() ?? selectedGroup),
+    view === "generator"
+      ? "Générateur de mots de passe"
+      : view === "settings"
+        ? "Réglages"
+        : selectedGroup !== null
+          ? (selectedGroup.split("/").pop() ?? selectedGroup)
+          : FILTER_TITLES[filter],
   );
-
+  const eyebrow = $derived(view === "vault" ? "Coffre personnel" : "Outils");
   const selectedGroupInfo = $derived(
-    groups.find((g) => g.path === selectedGroup) ?? null,
+    groups.find((group) => group.path === selectedGroup) ?? null,
   );
 
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  const reviewMap = $derived.by(() => {
+    const map = new Map<string, { title: string; text: string }>();
+    const report = auditReport;
+    if (!report) return map;
+    for (const entry of report.weak) {
+      map.set(entry.uuid, {
+        title: "Mot de passe faible",
+        text: "Ce mot de passe est facile à deviner. Générez-en un plus robuste et unique pour cette entrée.",
+      });
+    }
+    for (const group of report.reused) {
+      const names = group.entries.map((entry) => `« ${entry.title} »`);
+      for (const entry of group.entries) {
+        const others = group.entries
+          .filter((other) => other.uuid !== entry.uuid)
+          .map((other) => `« ${other.title} »`);
+        const list =
+          others.length <= 1
+            ? others[0]
+            : `${others.slice(0, -1).join(", ")} et ${others[others.length - 1]}`;
+        map.set(entry.uuid, {
+          title: "Mot de passe réutilisé",
+          text: `Ce mot de passe est aussi utilisé pour ${list || names.join(", ")}. Un mot de passe unique par service est recommandé.`,
+        });
+      }
+    }
+    for (const entry of report.old) {
+      if (!map.has(entry.uuid)) {
+        map.set(entry.uuid, {
+          title: "Mot de passe ancien",
+          text: "Ce mot de passe n’a pas été modifié depuis plus de 180 jours. Envisagez de le renouveler.",
+        });
+      }
+    }
+    return map;
+  });
+
+  const reviewIds = $derived(new Set(reviewMap.keys()));
+  const favoritesCount = $derived(entries.filter((entry) => entry.favorite).length);
+  const reviewCount = $derived(
+    entries.filter((entry) => reviewIds.has(entry.uuid)).length,
+  );
+
+  const filteredEntries = $derived.by(() => {
+    let list = entries;
+    if (selectedGroup !== null) {
+      list = list.filter(
+        (entry) =>
+          entry.group === selectedGroup ||
+          entry.group.startsWith(selectedGroup + "/"),
+      );
+    }
+    if (filter === "favorites") {
+      list = list.filter((entry) => entry.favorite);
+    } else if (filter === "review") {
+      list = list.filter((entry) => reviewIds.has(entry.uuid));
+    } else if (filter === "recent") {
+      const threshold = Date.now() / 1000 - RECENT_WINDOW_SECONDS;
+      list = list
+        .filter((entry) => (entry.last_modified ?? 0) >= threshold)
+        .slice()
+        .sort((a, b) => (b.last_modified ?? 0) - (a.last_modified ?? 0));
+    }
+    return list;
+  });
+
+  const currentReview = $derived(
+    details ? (reviewMap.get(details.info.uuid) ?? null) : null,
+  );
+
+  const listSummary = $derived.by(() => {
+    const count = filteredEntries.length;
+    const plural = count > 1 ? "entrées" : "entrée";
+    if (query.trim()) return `${count} résultat${count > 1 ? "s" : ""} pour « ${query} »`;
+    if (filter === "favorites" && selectedGroup === null) {
+      return `${count} favori${count > 1 ? "s" : ""}`;
+    }
+    if (filter === "review" && selectedGroup === null) {
+      return `${count} ${plural} à vérifier`;
+    }
+    if (filter === "recent" && selectedGroup === null) {
+      return count > 1 ? `${count} entrées récentes` : `${count} entrée récente`;
+    }
+    return `${count} ${plural}`;
+  });
+
+  const emptyState = $derived.by(() => {
+    if (query.trim()) {
+      return {
+        icon: "search_off",
+        title: "Aucun résultat",
+        text: `Rien ne correspond à « ${query} » dans cette vue. Essayez un autre nom, domaine ou identifiant.`,
+        label: "Effacer la recherche",
+        action: "clear-search" as const,
+      };
+    }
+    if (entries.length === 0) {
+      return {
+        icon: "lock",
+        title: "Votre coffre est vide",
+        text: "Ajoutez votre première entrée pour commencer.",
+        label: "Ajouter une entrée",
+        action: "add" as const,
+      };
+    }
+    if (filter === "favorites" && selectedGroup === null) {
+      return {
+        icon: "star",
+        title: "Aucun favori",
+        text: "Ajoutez une étoile à une entrée pour la retrouver ici en un clin d’œil.",
+        label: "Voir toutes les entrées",
+        action: "show-all" as const,
+      };
+    }
+    if (filter === "review" && selectedGroup === null) {
+      return {
+        icon: "verified_user",
+        title: "Tout est en ordre",
+        text: "Aucun mot de passe faible ou réutilisé dans ce coffre.",
+        label: "Voir toutes les entrées",
+        action: "show-all" as const,
+      };
+    }
+    if (filter === "recent" && selectedGroup === null) {
+      return {
+        icon: "history",
+        title: "Aucune entrée récente",
+        text: "Les entrées modifiées au cours des 14 derniers jours apparaîtront ici.",
+        label: "Voir toutes les entrées",
+        action: "show-all" as const,
+      };
+    }
+    if (selectedGroup !== null) {
+      return {
+        icon: "folder",
+        title: "Dossier vide",
+        text: "Aucune entrée ne correspond à ce dossier et à ce filtre.",
+        label: "Voir toutes les entrées",
+        action: "show-all" as const,
+      };
+    }
+    return {
+      icon: "search_off",
+      title: "Aucune entrée",
+      text: "Ajoutez une entrée ou modifiez votre recherche.",
+      label: "Ajouter une entrée",
+      action: "add" as const,
+    };
+  });
+
+  function setError(e: unknown) {
+    error = String(e);
+  }
+
+  function showToast(
+    message: string,
+    options: { icon?: string; error?: boolean } = {},
+  ) {
+    toast = { message, icon: options.icon ?? "check_circle", error: options.error };
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), 3600);
+  }
+
+  async function refresh() {
+    try {
+      entries = query ? await api.entriesSearch(query) : await api.entriesList();
+      groups = await api.groupsList();
+      status = await api.vaultStatus();
+      try {
+        auditReport = await api.vaultAudit();
+      } catch {
+        auditReport = null;
+      }
+      if (selected && !entries.some((entry) => entry.uuid === selected)) {
+        selected = null;
+        details = null;
+      }
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function loadDetails(uuid: string) {
+    try {
+      const loaded = await api.entryGet(uuid);
+      if (selected === uuid) details = loaded;
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function selectEntry(uuid: string, openDetail = true) {
+    error = "";
+    selected = uuid;
+    details = null;
+    if (narrow && openDetail) detailOpen = true;
+    await loadDetails(uuid);
+  }
+
+  function backToList() {
+    detailOpen = false;
+  }
+
+  // Sélection automatique de la première entrée visible (comme le prototype).
+  $effect(() => {
+    if (!unlocked) return;
+    const list = filteredEntries;
+    if (list.length === 0) {
+      if (selected !== null || details !== null) {
+        selected = null;
+        details = null;
+        detailOpen = false;
+      }
+      return;
+    }
+    if (selected && list.some((entry) => entry.uuid === selected)) return;
+    const first = list[0];
+    selected = first.uuid;
+    details = null;
+    void loadDetails(first.uuid);
+  });
+
+  function markActivity() {
+    lastActivity = Date.now();
+  }
 
   onMount(async () => {
     try {
@@ -98,11 +341,6 @@
     }
   });
 
-  function markActivity() {
-    lastActivity = Date.now();
-  }
-
-  // Verrouillage automatique sur inactivité + garde de fermeture de fenêtre.
   onMount(() => {
     const events: (keyof WindowEventMap)[] = [
       "pointerdown",
@@ -122,7 +360,15 @@
       }
     }, 5000);
 
-    (async () => {
+    const mq = window.matchMedia("(max-width: 1080px)");
+    const updateNarrow = () => {
+      narrow = mq.matches;
+      if (!narrow) detailOpen = false;
+    };
+    updateNarrow();
+    mq.addEventListener("change", updateNarrow);
+
+    const windowListener = (async () => {
       try {
         const appWindow = getCurrentWindow();
         unlistenClose = await appWindow.onCloseRequested(async (event) => {
@@ -133,99 +379,82 @@
             )
           ) {
             const saved = await saveVault();
-            if (!saved) {
-              event.preventDefault();
-            }
+            if (!saved) event.preventDefault();
           } else if (
-            !confirm(
-              "Fermer sans enregistrer ? Les modifications seront perdues.",
-            )
+            !confirm("Fermer sans enregistrer ? Les modifications seront perdues.")
           ) {
             event.preventDefault();
           }
         });
       } catch {
-        // API fenêtre indisponible (tests navigateur) : rien à nettoyer.
+        // API fenêtre indisponible (tests navigateur).
       }
     })();
+    void windowListener;
 
     return () => {
       for (const name of events) {
         window.removeEventListener(name, markActivity);
       }
       clearInterval(idleTimer);
+      mq.removeEventListener("change", updateNarrow);
       unlistenClose?.();
       unlistenClose = null;
+      if (toastTimer) clearTimeout(toastTimer);
     };
   });
   onDestroy(() => unlistenClose?.());
 
-  onMount(() => {
-    const mq = window.matchMedia("(max-width: 1080px)");
-    const update = () => (narrow = mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  });
-
-  async function refresh() {
-    try {
-      entries = query ? await api.entriesSearch(query) : await api.entriesList();
-      groups = await api.groupsList();
-      status = await api.vaultStatus();
-      if (selected && !entries.some((e) => e.uuid === selected)) {
-        selected = null;
-        details = null;
-      }
-    } catch (e) {
-      setError(e);
-    }
-  }
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   function onSearchInput() {
     if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(refresh, 200);
+    searchTimer = setTimeout(async () => {
+      view = "vault";
+      await refresh();
+    }, 200);
   }
 
-  function clearSearch() {
+  async function clearSearch() {
     query = "";
     if (searchTimer) clearTimeout(searchTimer);
-    refresh();
+    await refresh();
   }
 
-  async function selectEntry(uuid: string) {
-    error = "";
-    try {
-      details = await api.entryGet(uuid);
-      selected = uuid;
-    } catch (e) {
-      setError(e);
+  async function setFilter(next: Filter) {
+    filter = next;
+    view = "vault";
+    selectedGroup = null;
+    detailOpen = false;
+    paletteOpen = false;
+    if (query) {
+      query = "";
+      await refresh();
     }
   }
 
-  /** Vue mono-panneau (étroite) : revient à la liste. */
-  function backToList() {
-    selected = null;
-    details = null;
+  function setView(next: View) {
+    view = next;
+    detailOpen = false;
+    paletteOpen = false;
   }
 
-  /** Filtre la liste sur un dossier (`null` = toutes les entrées). */
+  function toggleTheme() {
+    setScheme(currentScheme() === "encre" ? "calcaire" : "encre");
+  }
+
   function selectGroup(path: string | null) {
     selectedGroup = path;
-    if (details && path !== null) {
-      const g = details.info.group;
-      if (g !== path && !g.startsWith(path + "/")) {
-        selected = null;
-        details = null;
-      }
-    }
+    filter = "all";
+    view = "vault";
+    detailOpen = false;
   }
 
   function startCreateGroup() {
     creatingDepth =
       selectedGroup === null
         ? 0
-        : (groups.find((g) => g.path === selectedGroup)?.depth ?? 0) + 1;
+        : (groups.find((group) => group.path === selectedGroup)?.depth ?? 0) + 1;
     newGroupName = "";
     creatingGroup = true;
   }
@@ -288,9 +517,7 @@
         selectedGroup === group.path ||
         selectedGroup?.startsWith(group.path + "/")
       ) {
-        selectGroup(null);
-        selected = null;
-        details = null;
+        selectedGroup = null;
       }
       await refresh();
     } catch (e) {
@@ -315,21 +542,16 @@
     try {
       await api.entryMove(uuid, path);
       await refresh();
-      if (uuid === selected) {
-        details = await api.entryGet(uuid);
-      }
+      if (uuid === selected) await loadDetails(uuid);
     } catch (e) {
       setError(e);
     }
   }
 
-  function setError(e: unknown) {
-    error = String(e);
-  }
-
   async function saveVault(): Promise<boolean> {
     try {
       status = await api.vaultSave();
+      showToast("Coffre enregistré", { icon: "check_circle" });
       return true;
     } catch (e) {
       setError(e);
@@ -350,12 +572,16 @@
     unlocked = false;
     entries = [];
     groups = [];
+    auditReport = null;
     selectedGroup = null;
     selected = null;
     details = null;
     status = null;
     query = "";
-    showSettings = false;
+    filter = "all";
+    view = "vault";
+    paletteOpen = false;
+    detailOpen = false;
   }
 
   async function lockWithGuard() {
@@ -368,9 +594,7 @@
       ) {
         if (!(await saveVault())) return;
       } else if (
-        !confirm(
-          "Abandonner les modifications non enregistrées et verrouiller ?",
-        )
+        !confirm("Abandonner les modifications non enregistrées et verrouiller ?")
       ) {
         return;
       }
@@ -404,16 +628,9 @@
     }
   }
 
-  async function selectFromAudit(uuid: string) {
-    showSettings = false;
-    selectedGroup = null;
-    query = "";
-    await refresh();
-    await selectEntry(uuid);
-  }
-
-  function openNew() {
-    editor = { mode: "new", group: selectedGroup ?? "" };
+  function openNew(group?: string) {
+    editor = { mode: "new", group: group ?? selectedGroup ?? "" };
+    paletteOpen = false;
   }
 
   function openEdit() {
@@ -446,10 +663,7 @@
       const uuid = editor.uuid;
       const previousGroup = editor.group;
       await api.entryUpdate(uuid, draft);
-      // Le champ Groupe déplace réellement l'entrée (historique conservé).
-      if (group !== previousGroup) {
-        await api.entryMove(uuid, group);
-      }
+      if (group !== previousGroup) await api.entryMove(uuid, group);
       editor = null;
       await refresh();
       await selectEntry(uuid);
@@ -472,7 +686,30 @@
         favorite: !current.info.favorite,
       });
       await refresh();
-      details = await api.entryGet(current.info.uuid);
+      await loadDetails(current.info.uuid);
+    } catch (e) {
+      setError(e);
+    }
+  }
+
+  async function duplicateEntry() {
+    if (!details) return;
+    const current = details;
+    try {
+      const uuid = await api.entryAdd(current.info.group, {
+        title: `${current.info.title} (copie)`,
+        username: current.info.username,
+        password: current.password,
+        url: current.info.url,
+        notes: current.notes,
+        tags: current.info.tags,
+        custom_fields: current.custom_fields,
+        otp: current.otp,
+        favorite: current.info.favorite,
+      });
+      await refresh();
+      await selectEntry(uuid);
+      showToast("Entrée dupliquée", { icon: "content_copy" });
     } catch (e) {
       setError(e);
     }
@@ -522,6 +759,7 @@
     if (typeof target !== "string") return;
     try {
       await api.entryAttachmentExport(details.info.uuid, name, target);
+      showToast("Pièce jointe exportée", { icon: "download" });
     } catch (e) {
       setError(e);
     }
@@ -541,21 +779,81 @@
 
   async function onDelete() {
     if (!details) return;
-    if (!confirm(`Supprimer « ${details.info.title} » ?`)) return;
+    const current = details;
+    if (!confirm(`Supprimer « ${current.info.title} » ?`)) return;
     try {
-      await api.entryDelete(details.info.uuid);
+      await api.entryDelete(current.info.uuid);
       selected = null;
       details = null;
+      detailOpen = false;
       await refresh();
+      showToast("Entrée supprimée", { icon: "delete" });
     } catch (e) {
       setError(e);
     }
   }
 
+  function openGeneratorForSelected() {
+    if (!details) return;
+    generatorTarget = details.info.uuid;
+    setView("generator");
+  }
+
+  async function onGeneratorApplied(uuid: string) {
+    await refresh();
+    if (selected === uuid) await loadDetails(uuid);
+  }
+
+  function onFilterChip(next: Filter) {
+    void setFilter(next);
+  }
+
+  async function onEmptyAction() {
+    const action = emptyState.action;
+    if (action === "add") openNew();
+    else if (action === "clear-search") await clearSearch();
+    else await setFilter("all");
+  }
+
+  async function paletteAction(id: string) {
+    paletteOpen = false;
+    if (id === "new") openNew();
+    else if (id === "all" || id === "favorites" || id === "review" || id === "recent") {
+      await setFilter(id);
+    } else if (id === "generator" || id === "settings") {
+      setView(id);
+    } else if (id === "theme") {
+      toggleTheme();
+    } else if (id === "lock") {
+      await lockWithGuard();
+    }
+  }
+
+  async function paletteSelectEntry(uuid: string) {
+    paletteOpen = false;
+    view = "vault";
+    filter = "all";
+    selectedGroup = null;
+    if (query) {
+      query = "";
+      await refresh();
+    }
+    await selectEntry(uuid);
+  }
+
   function onKeydown(event: KeyboardEvent) {
-    if ((event.ctrlKey || event.metaKey) && event.key === "s") {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      saveVault();
+      void saveVault();
+    }
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === "k" &&
+      unlocked &&
+      !editor
+    ) {
+      event.preventDefault();
+      paletteOpen = !paletteOpen;
     }
   }
 </script>
@@ -594,7 +892,7 @@
         </span>
         <div class="vault-card__text">
           <span class="vault-card__title" title={status?.path}
-            >{vaultName || "Coffre"}</span
+            >{vaultName || "Coffre personnel"}</span
           >
           <span class="vault-card__meta"
             >{status?.dirty ? "modifié · local" : "local · .kdbx"}</span
@@ -607,139 +905,205 @@
           <p class="nav__label">Coffre</p>
           <button
             class="nav-item"
-            class:is-active={selectedGroup === null}
-            class:drop-hover={dropTarget === ""}
+            class:is-active={view === "vault" &&
+              filter === "all" &&
+              selectedGroup === null}
             type="button"
             title="Toutes les entrées"
-            aria-pressed={selectedGroup === null}
-            onclick={() => selectGroup(null)}
+            aria-current={view === "vault" &&
+            filter === "all" &&
+            selectedGroup === null
+              ? "page"
+              : undefined}
+            onclick={() => onFilterChip("all")}
             ondragover={(e) => onGroupDragOver(e, "")}
             ondragleave={() => onGroupDragLeave("")}
             ondrop={(e) => onGroupDrop(e, "")}
           >
-            <Icon name="grid" fill={selectedGroup === null} class="icon--sm" />
+            <Icon name="grid_view" class="icon--sm" />
             <span class="nav-item__label">Toutes les entrées</span>
             <span class="nav-count">{entries.length}</span>
           </button>
           <button
             class="nav-item"
+            class:is-active={view === "vault" &&
+              filter === "favorites" &&
+              selectedGroup === null}
             type="button"
-            title="Réglages & sécurité"
-            aria-label="Réglages et sécurité du coffre"
-            onclick={() => (showSettings = true)}
+            title="Favoris"
+            aria-current={view === "vault" &&
+            filter === "favorites" &&
+            selectedGroup === null
+              ? "page"
+              : undefined}
+            onclick={() => onFilterChip("favorites")}
           >
-            <Icon name="settings" class="icon--sm" />
-            <span class="nav-item__label">Réglages &amp; sécurité</span>
+            <Icon name="star" class="icon--sm" />
+            <span class="nav-item__label">Favoris</span>
+            {#if favoritesCount > 0}
+              <span class="nav-count">{favoritesCount}</span>
+            {/if}
+          </button>
+          <button
+            class="nav-item"
+            class:is-active={view === "vault" &&
+              filter === "review" &&
+              selectedGroup === null}
+            type="button"
+            title="À vérifier"
+            aria-current={view === "vault" &&
+            filter === "review" &&
+            selectedGroup === null
+              ? "page"
+              : undefined}
+            onclick={() => onFilterChip("review")}
+          >
+            <Icon name="shield" class="icon--sm" />
+            <span class="nav-item__label">À vérifier</span>
+            {#if reviewCount > 0}
+              <span class="nav-count nav-count--warn">{reviewCount}</span>
+            {/if}
+          </button>
+          <button
+            class="nav-item"
+            class:is-active={view === "vault" &&
+              filter === "recent" &&
+              selectedGroup === null}
+            type="button"
+            title="Récents"
+            aria-current={view === "vault" &&
+            filter === "recent" &&
+            selectedGroup === null
+              ? "page"
+              : undefined}
+            onclick={() => onFilterChip("recent")}
+          >
+            <Icon name="history" class="icon--sm" />
+            <span class="nav-item__label">Récents</span>
           </button>
         </div>
 
         <div class="nav__group">
           <p class="nav__label">Dossiers</p>
-          <div class="group-tree" aria-label="Dossiers du coffre">
-            {#each groups as group (group.path)}
-              {#if renamingPath === group.path}
-                <div
-                  class="group-row editing"
-                  data-depth={Math.min(group.depth, 8)}
-                >
-                  <Icon name="folder" class="icon--sm" />
-                  <!-- svelte-ignore a11y_autofocus -->
-                  <input
-                    class="group-edit-input"
-                    aria-label="Nouveau nom du dossier"
-                    bind:value={renamingName}
-                    autofocus
-                    onkeydown={(e) => {
-                      if (e.key === "Enter") commitRenameGroup();
-                      if (e.key === "Escape") renamingPath = null;
-                    }}
-                    onblur={commitRenameGroup}
-                  />
-                </div>
-              {:else}
-                <div
-                  class="group-row"
-                  role="group"
-                  class:is-active={selectedGroup === group.path}
-                  class:drop-hover={dropTarget === group.path}
-                  data-depth={Math.min(group.depth, 8)}
-                  title={group.name}
-                  ondragover={(e) => onGroupDragOver(e, group.path)}
-                  ondragleave={() => onGroupDragLeave(group.path)}
-                  ondrop={(e) => onGroupDrop(e, group.path)}
-                >
-                  <button
-                    class="group-main"
-                    type="button"
-                    onclick={() => selectGroup(group.path)}
-                    aria-current={selectedGroup === group.path || undefined}
-                    aria-label={`${group.name}, ${group.total_entries} entrée(s)`}
-                  >
-                    <Icon
-                      name="folder"
-                      fill={selectedGroup === group.path}
-                      class="icon--sm"
-                    />
-                    <span class="group-name">{group.name}</span>
-                    <span class="group-count">{group.total_entries}</span>
-                  </button>
-                  <span class="group-actions">
-                    <button
-                      class="icon-btn group-action"
-                      type="button"
-                      title="Renommer le dossier"
-                      aria-label={`Renommer ${group.name}`}
-                      onclick={() => startRenameGroup(group)}
-                    >
-                      <Icon name="edit" class="icon--sm" />
-                    </button>
-                    <button
-                      class="icon-btn group-action danger"
-                      type="button"
-                      title="Supprimer le dossier"
-                      aria-label={`Supprimer ${group.name}`}
-                      onclick={() => deleteGroup(group)}
-                    >
-                      <Icon name="trash" class="icon--sm" />
-                    </button>
-                  </span>
-                </div>
-              {/if}
-            {/each}
-
-            {#if creatingGroup}
-              <div
-                class="group-row editing"
-                data-depth={Math.min(creatingDepth, 8)}
-              >
+          {#each groups as group (group.path)}
+            {#if renamingPath === group.path}
+              <div class="dir-row is-editing" data-depth={Math.min(group.depth, 6)}>
                 <Icon name="folder" class="icon--sm" />
                 <!-- svelte-ignore a11y_autofocus -->
                 <input
-                  class="group-edit-input"
-                  placeholder="Nom du dossier"
-                  aria-label="Nom du nouveau dossier"
-                  bind:value={newGroupName}
+                  class="dir-input"
+                  aria-label="Nouveau nom du dossier"
+                  bind:value={renamingName}
                   autofocus
                   onkeydown={(e) => {
-                    if (e.key === "Enter") commitCreateGroup();
-                    if (e.key === "Escape") creatingGroup = false;
+                    if (e.key === "Enter") commitRenameGroup();
+                    if (e.key === "Escape") renamingPath = null;
                   }}
-                  onblur={commitCreateGroup}
+                  onblur={commitRenameGroup}
                 />
               </div>
             {:else}
-              <button class="nav-item new-group" type="button" onclick={startCreateGroup}>
-                <Icon name="plus" class="icon--sm" />
-                <span class="nav-item__label">Nouveau dossier</span>
-              </button>
+              <div
+                class="dir-row"
+                class:is-active={selectedGroup === group.path}
+                class:drop-hover={dropTarget === group.path}
+                data-depth={Math.min(group.depth, 6)}
+                role="group"
+                title={group.name}
+                ondragover={(e) => onGroupDragOver(e, group.path)}
+                ondragleave={() => onGroupDragLeave(group.path)}
+                ondrop={(e) => onGroupDrop(e, group.path)}
+              >
+                <button
+                  class="nav-item dir-main"
+                  type="button"
+                  onclick={() => selectGroup(group.path)}
+                  aria-current={selectedGroup === group.path ? "page" : undefined}
+                  aria-label={`${group.name}, ${group.total_entries} entrée(s)`}
+                >
+                  <Icon name="folder" class="icon--sm" />
+                  <span class="nav-item__label">{group.name}</span>
+                  <span class="nav-count">{group.total_entries}</span>
+                </button>
+                <span class="dir-actions">
+                  <button
+                    class="icon-btn"
+                    type="button"
+                    title="Renommer le dossier"
+                    aria-label={`Renommer ${group.name}`}
+                    onclick={() => startRenameGroup(group)}
+                  >
+                    <Icon name="edit" class="icon--sm" />
+                  </button>
+                  <button
+                    class="icon-btn danger"
+                    type="button"
+                    title="Supprimer le dossier"
+                    aria-label={`Supprimer ${group.name}`}
+                    onclick={() => deleteGroup(group)}
+                  >
+                    <Icon name="delete" class="icon--sm" />
+                  </button>
+                </span>
+              </div>
             {/if}
-          </div>
+          {/each}
+
+          {#if creatingGroup}
+            <div class="dir-row is-editing" data-depth={Math.min(creatingDepth, 6)}>
+              <Icon name="folder" class="icon--sm" />
+              <!-- svelte-ignore a11y_autofocus -->
+              <input
+                class="dir-input"
+                placeholder="Nom du dossier"
+                aria-label="Nom du nouveau dossier"
+                bind:value={newGroupName}
+                autofocus
+                onkeydown={(e) => {
+                  if (e.key === "Enter") commitCreateGroup();
+                  if (e.key === "Escape") creatingGroup = false;
+                }}
+                onblur={commitCreateGroup}
+              />
+            </div>
+          {:else}
+            <button class="nav-item new-dir" type="button" onclick={startCreateGroup}>
+              <Icon name="add" class="icon--sm" />
+              <span class="nav-item__label">Nouveau dossier</span>
+            </button>
+          {/if}
+        </div>
+
+        <div class="nav__group">
+          <p class="nav__label">Outils</p>
+          <button
+            class="nav-item"
+            class:is-active={view === "generator"}
+            type="button"
+            title="Générateur de mots de passe"
+            aria-current={view === "generator" ? "page" : undefined}
+            onclick={() => setView("generator")}
+          >
+            <Icon name="key" class="icon--sm" />
+            <span class="nav-item__label">Générateur</span>
+          </button>
+          <button
+            class="nav-item"
+            class:is-active={view === "settings"}
+            type="button"
+            title="Réglages"
+            aria-current={view === "settings" ? "page" : undefined}
+            onclick={() => setView("settings")}
+          >
+            <Icon name="settings" class="icon--sm" />
+            <span class="nav-item__label">Réglages</span>
+          </button>
         </div>
       </nav>
 
       <div class="sidebar__footer">
         <div class="local-note">
-          <Icon name="shield-check" class="icon--sm" />
+          <Icon name="verified_user" class="icon--sm" />
           <div>
             <strong>Chiffré localement</strong>
             <span>Aucune donnée ne quitte cet appareil.</span>
@@ -749,12 +1113,13 @@
           <button
             class="btn btn--ghost btn--sm"
             type="button"
+            aria-label="Verrouiller le coffre"
             title="Verrouiller le coffre"
             onclick={lockWithGuard}
           >
             <Icon name="lock" class="icon--sm" /><span>Verrouiller</span>
           </button>
-          <SchemeSelect />
+          <ThemeToggle />
         </div>
       </div>
     </aside>
@@ -770,43 +1135,32 @@
             alt=""
           />
           <div class="topbar__title">
-            <p class="topbar__eyebrow">Coffre personnel</p>
+            <p class="topbar__eyebrow">{eyebrow}</p>
             <h1 class="topbar__heading" title={listTitle}>{listTitle}</h1>
           </div>
         </div>
         <div class="topbar__actions">
           <button
-            class="btn btn--tonal btn--sm topbar__save"
+            class="command-btn"
             type="button"
-            title="Enregistrer le coffre (Ctrl+S)"
-            onclick={() => saveVault()}
-            disabled={!status?.dirty}
+            aria-haspopup="dialog"
+            onclick={() => (paletteOpen = true)}
           >
-            <Icon name="check" class="icon--sm" />
-            <span class="save-label"
-              >{status?.dirty ? "Enregistrer" : "À jour"}</span
-            >
+            <Icon name="search" class="icon--sm" />
+            <span class="command-btn__label">Rechercher une entrée…</span>
+            <kbd>Ctrl K</kbd>
           </button>
           <button
             class="btn btn--primary topbar__add"
             type="button"
             aria-label="Nouvelle entrée"
             title="Nouvelle entrée"
-            onclick={openNew}
+            onclick={() => openNew()}
           >
-            <Icon name="plus" class="icon--sm" />
+            <Icon name="add" class="icon--sm" />
             <span class="topbar__add-label">Nouvelle entrée</span>
           </button>
-          <SchemeSelect class="topbar__theme" />
-          <button
-            class="icon-btn topbar__settings"
-            type="button"
-            aria-label="Réglages et sécurité"
-            title="Réglages &amp; sécurité"
-            onclick={() => (showSettings = true)}
-          >
-            <Icon name="settings" class="icon--sm" />
-          </button>
+          <ThemeToggle class="topbar__theme" />
           <button
             class="icon-btn topbar__lock"
             type="button"
@@ -816,1224 +1170,453 @@
           >
             <Icon name="lock" class="icon--sm" />
           </button>
+          <span class="avatar" title={status?.path ?? vaultName} aria-hidden="true"
+            >{vaultInitials}</span
+          >
         </div>
       </header>
 
       {#if error}
-        <div class="error-banner top-error" role="alert">
-          <Icon name="alert" class="icon--sm" />
-          <span class="top-error-text">{error}</span>
+        <div class="form-summary page-error" role="alert">
+          <strong>{error}</strong>
           <button
-            class="icon-btn top-error-close"
+            class="icon-btn"
             type="button"
             aria-label="Fermer le message"
             title="Fermer"
             onclick={() => (error = "")}
           >
-            <Icon name="x" class="icon--sm" />
+            <Icon name="close" class="icon--sm" />
           </button>
         </div>
       {/if}
 
-      <main class="main">
-        <div class="vault-layout">
-          <section class="list-pane" aria-label="Liste des entrées">
-            <div class="list-toolbar">
-              <label class="sr-only" for="vault-search"
-                >Rechercher dans le coffre</label
-              >
-              <div class="search-field">
-                <Icon name="search" class="icon--sm" />
-                <input
-                  id="vault-search"
-                  type="search"
-                  placeholder="Rechercher par nom, domaine ou compte"
-                  autocomplete="off"
-                  spellcheck="false"
-                  bind:value={query}
-                  oninput={onSearchInput}
-                />
-                {#if query}
-                  <button
-                    class="search-clear"
-                    type="button"
-                    aria-label="Effacer la recherche"
-                    title="Effacer la recherche"
-                    onclick={clearSearch}
+      <main class="main" id="main" tabindex="-1">
+        {#if view === "vault"}
+          <section class="view" aria-label="Coffre">
+            <div class="vault-layout">
+              <section class="list-pane" aria-label="Liste des entrées">
+                <div class="list-toolbar">
+                  <label class="sr-only" for="search-input"
+                    >Rechercher dans le coffre</label
                   >
-                    <Icon name="x" class="icon--sm" />
-                  </button>
-                {/if}
-              </div>
-              <div class="list-meta">
-                <p class="list-count" role="status" aria-live="polite">
-                  {filteredEntries.length} entrée{filteredEntries.length > 1
-                    ? "s"
-                    : ""}{query ? ` pour « ${query} »` : ""}
-                </p>
-              </div>
-
-              <!-- Contrôles de dossiers en vue étroite (la barre latérale est masquée) -->
-              <div class="narrow-group-controls">
-                <select
-                  class="narrow-group-select"
-                  aria-label="Dossier"
-                  value={selectedGroup ?? ""}
-                  onchange={(e) =>
-                    selectGroup((e.target as HTMLSelectElement).value || null)}
-                >
-                  <option value="">Toutes les entrées</option>
-                  {#each groups as g (g.path)}
-                    <option value={g.path}>
-                      {"— ".repeat(g.depth)}{g.name} ({g.total_entries})
-                    </option>
-                  {/each}
-                </select>
-                <button
-                  class="icon-btn icon-btn--tonal"
-                  type="button"
-                  title="Nouveau dossier"
-                  aria-label="Nouveau dossier"
-                  onclick={startCreateGroup}
-                >
-                  <Icon name="plus" class="icon--sm" />
-                </button>
-                {#if selectedGroupInfo}
-                  <button
-                    class="icon-btn"
-                    type="button"
-                    title="Renommer le dossier"
-                    aria-label={`Renommer ${selectedGroupInfo.name}`}
-                    onclick={() => startRenameGroup(selectedGroupInfo)}
-                  >
-                    <Icon name="edit" class="icon--sm" />
-                  </button>
-                  <button
-                    class="icon-btn danger"
-                    type="button"
-                    title="Supprimer le dossier"
-                    aria-label={`Supprimer ${selectedGroupInfo.name}`}
-                    onclick={() =>
-                      selectedGroupInfo && deleteGroup(selectedGroupInfo)}
-                  >
-                    <Icon name="trash" class="icon--sm" />
-                  </button>
-                {/if}
-              </div>
-
-              {#if creatingGroup}
-                <div class="narrow-group-form">
-                  <!-- svelte-ignore a11y_autofocus -->
-                  <input
-                    class="group-edit-input"
-                    placeholder="Nom du dossier"
-                    aria-label="Nom du nouveau dossier"
-                    bind:value={newGroupName}
-                    autofocus
-                    onkeydown={(e) => {
-                      if (e.key === "Enter") commitCreateGroup();
-                      if (e.key === "Escape") creatingGroup = false;
-                    }}
-                  />
-                  <button
-                    class="icon-btn icon-btn--tonal"
-                    type="button"
-                    title="Créer"
-                    aria-label="Créer le dossier"
-                    onclick={commitCreateGroup}
-                  >
-                    <Icon name="check" class="icon--sm" />
-                  </button>
-                  <button
-                    class="icon-btn"
-                    type="button"
-                    title="Annuler"
-                    aria-label="Annuler"
-                    onclick={() => (creatingGroup = false)}
-                  >
-                    <Icon name="x" class="icon--sm" />
-                  </button>
-                </div>
-              {/if}
-
-              {#if renamingPath}
-                <div class="narrow-group-form">
-                  <!-- svelte-ignore a11y_autofocus -->
-                  <input
-                    class="group-edit-input"
-                    aria-label="Nouveau nom du dossier"
-                    bind:value={renamingName}
-                    autofocus
-                    onkeydown={(e) => {
-                      if (e.key === "Enter") commitRenameGroup();
-                      if (e.key === "Escape") renamingPath = null;
-                    }}
-                  />
-                  <button
-                    class="icon-btn icon-btn--tonal"
-                    type="button"
-                    title="Renommer"
-                    aria-label="Confirmer le renommage"
-                    onclick={commitRenameGroup}
-                  >
-                    <Icon name="check" class="icon--sm" />
-                  </button>
-                  <button
-                    class="icon-btn"
-                    type="button"
-                    title="Annuler"
-                    aria-label="Annuler"
-                    onclick={() => (renamingPath = null)}
-                  >
-                    <Icon name="x" class="icon--sm" />
-                  </button>
-                </div>
-              {/if}
-            </div>
-
-            <EntryList
-              entries={filteredEntries}
-              {selected}
-              onselect={selectEntry}
-            />
-
-            <div class="list-footer">
-              <span class="list-footer__item">
-                <Icon name="lock" class="icon--xs" />Chiffré localement
-              </span>
-              <span class="list-footer__item" title={status?.path}
-                >{vaultName || "fichier .kdbx local"}</span
-              >
-            </div>
-          </section>
-
-          <div
-            class="detail-scrim"
-            class:is-open={narrow && details !== null}
-            aria-hidden="true"
-            onclick={backToList}
-          ></div>
-
-          <aside
-            class="detail-pane"
-            class:is-open={narrow && details !== null}
-            aria-label="Détail de l’entrée"
-          >
-            {#if details}
-              <EntryDetail
-                {details}
-                onedit={openEdit}
-                ondelete={onDelete}
-                onback={backToList}
-                onfavorite={toggleFavorite}
-                onrestorehistory={restoreHistory}
-                onattachmentadd={addAttachment}
-                onattachmentexport={exportAttachment}
-                onattachmentremove={removeAttachment}
-              />
-            {:else}
-              <div class="detail-sheet">
-                <div class="detail-content">
-                  <div class="detail-placeholder">
-                    <span class="detail-placeholder__icon" aria-hidden="true">
-                      <Icon name="key" class="icon--lg" />
-                    </span>
-                    <h3>Sélectionnez une entrée</h3>
-                    <p>
-                      Choisissez une entrée dans la liste pour afficher son
-                      identifiant, son mot de passe et ses notes.
+                  <div class="search-field">
+                    <Icon name="search" class="icon--sm" />
+                    <input
+                      id="search-input"
+                      type="search"
+                      placeholder="Rechercher par nom, domaine ou compte"
+                      autocomplete="off"
+                      spellcheck="false"
+                      bind:value={query}
+                      oninput={onSearchInput}
+                    />
+                    {#if query}
+                      <button
+                        class="search-clear"
+                        type="button"
+                        aria-label="Effacer la recherche"
+                        title="Effacer la recherche"
+                        onclick={clearSearch}
+                      >
+                        <Icon name="close" class="icon--sm" />
+                      </button>
+                    {/if}
+                  </div>
+                  <div class="list-meta">
+                    <p class="list-count" role="status" aria-live="polite">
+                      {listSummary}
                     </p>
+                  </div>
+                  <div
+                    class="filter-chips"
+                    role="group"
+                    aria-label="Filtrer le coffre"
+                  >
+                    {#each FILTERS as chip (chip)}
+                      <button
+                        class="filter-chip"
+                        class:is-active={filter === chip &&
+                          selectedGroup === null &&
+                          view === "vault"}
+                        type="button"
+                        aria-pressed={filter === chip &&
+                          selectedGroup === null &&
+                          view === "vault"}
+                        onclick={() => onFilterChip(chip)}
+                      >
+                        {chip === "all"
+                          ? "Toutes"
+                          : chip === "favorites"
+                            ? "Favoris"
+                            : chip === "review"
+                              ? "À vérifier"
+                              : "Récents"}
+                      </button>
+                    {/each}
+                  </div>
+                  <div class="narrow-group-bar">
+                    <div class="select-wrap">
+                      <label class="sr-only" for="narrow-group">Dossier</label>
+                      <select
+                        id="narrow-group"
+                        class="select"
+                        value={selectedGroup ?? ""}
+                        onchange={(e) =>
+                          selectGroup(
+                            (e.target as HTMLSelectElement).value || null,
+                          )}
+                      >
+                        <option value="">Tous les dossiers</option>
+                        {#each groups as group (group.path)}
+                          <option value={group.path}>
+                            {"— ".repeat(group.depth)}{group.name} ({group.total_entries})
+                          </option>
+                        {/each}
+                      </select>
+                      <Icon name="expand_more" class="icon--sm select-wrap__icon" />
+                    </div>
+                    <button
+                      class="icon-btn icon-btn--tonal"
+                      type="button"
+                      title="Nouveau dossier"
+                      aria-label="Nouveau dossier"
+                      onclick={startCreateGroup}
+                    >
+                      <Icon name="add" class="icon--sm" />
+                    </button>
+                    {#if selectedGroupInfo}
+                      <button
+                        class="icon-btn"
+                        type="button"
+                        title="Renommer le dossier"
+                        aria-label={`Renommer ${selectedGroupInfo.name}`}
+                        onclick={() => startRenameGroup(selectedGroupInfo)}
+                      >
+                        <Icon name="edit" class="icon--sm" />
+                      </button>
+                      <button
+                        class="icon-btn danger"
+                        type="button"
+                        title="Supprimer le dossier"
+                        aria-label={`Supprimer ${selectedGroupInfo.name}`}
+                        onclick={() => deleteGroup(selectedGroupInfo)}
+                      >
+                        <Icon name="delete" class="icon--sm" />
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+
+                {#if filteredEntries.length > 0}
+                  <EntryList
+                    entries={filteredEntries}
+                    {selected}
+                    onselect={selectEntry}
+                    {reviewIds}
+                  />
+                {:else}
+                  <div class="empty-state">
+                    <span class="empty-state__icon" aria-hidden="true">
+                      <Icon name={emptyState.icon} class="icon--lg" />
+                    </span>
+                    <h3>{emptyState.title}</h3>
+                    <p>{emptyState.text}</p>
                     <button
                       class="btn btn--tonal"
                       type="button"
-                      onclick={openNew}
+                      onclick={onEmptyAction}
                     >
-                      <Icon name="plus" class="icon--sm" />Nouvelle entrée
+                      <Icon
+                        name={emptyState.action === "add"
+                          ? "add"
+                          : emptyState.action === "clear-search"
+                            ? "close"
+                            : "grid_view"}
+                        class="icon--sm"
+                      />{emptyState.label}
                     </button>
                   </div>
+                {/if}
+
+                <div class="list-footer">
+                  <span class="list-footer__item">
+                    <Icon name="lock" class="icon--xs" />Chiffré localement
+                  </span>
+                  <span class="list-footer__item" title={status?.path}
+                    >{vaultName || "fichier .kdbx local"}</span
+                  >
                 </div>
-              </div>
-            {/if}
-          </aside>
-        </div>
+              </section>
+
+              <div
+                class="detail-scrim"
+                class:is-open={narrow && detailOpen}
+                aria-hidden="true"
+                onclick={backToList}
+              ></div>
+
+              <aside
+                class="detail-pane"
+                class:is-open={narrow && detailOpen}
+                aria-label="Détail de l’entrée"
+              >
+                {#if details}
+                  <EntryDetail
+                    {details}
+                    review={currentReview}
+                    onedit={openEdit}
+                    ondelete={onDelete}
+                    onback={backToList}
+                    onfavorite={toggleFavorite}
+                    onduplicate={duplicateEntry}
+                    ongenerate={openGeneratorForSelected}
+                    onrestorehistory={restoreHistory}
+                    onattachmentadd={addAttachment}
+                    onattachmentexport={exportAttachment}
+                    onattachmentremove={removeAttachment}
+                  />
+                {:else}
+                  <div class="detail-sheet">
+                    <div class="detail-content">
+                      <div class="detail-placeholder">
+                        <span class="detail-placeholder__icon" aria-hidden="true">
+                          <Icon name="key" class="icon--lg" />
+                        </span>
+                        <h3>Sélectionnez une entrée</h3>
+                        <p>
+                          Choisissez une entrée dans la liste pour afficher son
+                          identifiant, son mot de passe et ses notes.
+                        </p>
+                        <button
+                          class="btn btn--tonal"
+                          type="button"
+                          onclick={() => openNew()}
+                        >
+                          <Icon name="add" class="icon--sm" />Nouvelle entrée
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                {/if}
+              </aside>
+            </div>
+          </section>
+        {:else if view === "generator"}
+          <GeneratorView
+            {entries}
+            onnotify={showToast}
+            onapplied={onGeneratorApplied}
+            initialTarget={generatorTarget}
+          />
+        {:else}
+          <SettingsView
+            {settings}
+            vaultStatus={status}
+            {auditReport}
+            onsettingsupdated={onSettingsUpdated}
+            onvaultchanged={onVaultChanged}
+            onlocknow={() => void lockWithGuard()}
+            onviewreview={() => {
+              filter = "review";
+              selectedGroup = null;
+              view = "vault";
+              void refresh();
+            }}
+          />
+        {/if}
       </main>
     </div>
+
+    <nav class="bottom-nav" aria-label="Navigation mobile">
+      <button
+        class="bottom-nav__item"
+        class:is-active={view === "vault" && filter !== "favorites"}
+        type="button"
+        onclick={() => onFilterChip("all")}
+      >
+        <Icon name="grid_view" /><span>Coffre</span>
+      </button>
+      <button
+        class="bottom-nav__item"
+        class:is-active={view === "vault" && filter === "favorites"}
+        type="button"
+        onclick={() => onFilterChip("favorites")}
+      >
+        <Icon name="star" /><span>Favoris</span>
+      </button>
+      <button
+        class="bottom-nav__item"
+        class:is-active={view === "generator"}
+        type="button"
+        onclick={() => setView("generator")}
+      >
+        <Icon name="key" /><span>Générateur</span>
+      </button>
+      <button
+        class="bottom-nav__item"
+        class:is-active={view === "settings"}
+        type="button"
+        onclick={() => setView("settings")}
+      >
+        <Icon name="settings" /><span>Réglages</span>
+      </button>
+    </nav>
   </div>
 
   {#if editor}
     <EntryEditor
       title={editor.mode === "new" ? "Nouvelle entrée" : "Modifier l’entrée"}
-      initialGroup={editor.mode === "new" ? "" : editor.group}
+      initialGroup={editor.group}
       initial={editor.mode === "new" ? { title: "" } : editor.initial}
       onSave={onEditorSave}
       onClose={() => (editor = null)}
     />
   {/if}
 
-  {#if showSettings}
-    <SettingsDialog
-      {settings}
-      vaultStatus={status}
-      onclose={() => (showSettings = false)}
-      onsettingsupdated={onSettingsUpdated}
-      onvaultchanged={onVaultChanged}
-      onselectentry={selectFromAudit}
+  {#if paletteOpen}
+    <CommandPalette
+      {entries}
+      onselectentry={paletteSelectEntry}
+      onaction={paletteAction}
+      onclose={() => (paletteOpen = false)}
     />
+  {/if}
+
+  {#if toast}
+    <div class="toast" class:toast--error={toast.error} role="status">
+      <Icon name={toast.icon ?? "check_circle"} class="icon--sm" />
+      <span class="toast__message">{toast.message}</span>
+      <button class="toast__action" type="button" onclick={() => (toast = null)}>
+        Fermer
+      </button>
+    </div>
   {/if}
 {/if}
 
 <style>
-  .app {
-    display: grid;
-    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-    height: 100vh;
-    height: 100dvh;
-    overflow: hidden;
-    background: var(--surface);
-    color: var(--on-surface);
-  }
-
-  /* -- Barre latérale ------------------------------------------------------- */
-
-  .sidebar {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    padding: 20px 16px 16px;
-    overflow: hidden;
-    background: var(--app-sidebar);
-    border-right: 1px solid var(--app-border-soft);
-  }
-
-  .sidebar__brand {
+  .page-error {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 4px 8px 20px;
-  }
-
-  .brand-mark {
-    width: 40px;
-    height: 40px;
-    flex: none;
-    border-radius: 11px;
-    box-shadow: 0 2px 8px rgb(14 42 102 / 0.16);
-  }
-
-  .brand-copy {
-    display: grid;
-    gap: 1px;
-    min-width: 0;
-  }
-
-  .brand-name {
-    font-size: 21px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    line-height: 1.1;
-  }
-
-  .brand-sub {
-    color: var(--on-surface-variant);
-    font-size: 12px;
-    line-height: 1.3;
-  }
-
-  .vault-card {
-    display: flex;
-    align-items: center;
+    justify-content: space-between;
     gap: 10px;
-    margin: 0 2px 20px;
-    padding: 10px 12px;
-    border: 1px solid var(--app-border-soft);
-    border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--app-list) 70%, transparent);
+    margin: 10px 24px 0;
   }
 
-  .vault-card__icon {
-    display: grid;
-    width: 32px;
-    height: 32px;
-    flex: none;
-    place-items: center;
-    border-radius: 10px;
-    background: var(--md-sys-color-primary-container);
-    color: var(--on-primary-container);
-  }
-
-  .vault-card__text {
-    display: grid;
-    min-width: 0;
-    line-height: 1.3;
-  }
-
-  .vault-card__title {
-    overflow: hidden;
-    font-size: 13px;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .vault-card__meta {
-    color: var(--on-surface-variant);
-    font-size: 11px;
-    white-space: nowrap;
-  }
-
-  .nav {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 18px;
-    min-height: 0;
-    overflow-y: auto;
-    scrollbar-width: none;
-  }
-
-  .nav::-webkit-scrollbar {
-    display: none;
-  }
-
-  .nav__group {
-    display: grid;
-    gap: 4px;
-  }
-
-  .nav__label {
-    padding: 0 12px 6px;
-    color: var(--on-surface-variant);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-  }
-
-  .nav-item {
+  .dir-row {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 44px;
-    padding: 0 12px;
+    gap: 2px;
+    min-width: 0;
     border-radius: var(--radius-md);
     color: var(--on-surface-variant);
-    font-size: 14px;
-    font-weight: 500;
-    text-align: left;
-    transition:
-      background-color 0.16s var(--ease),
-      color 0.16s var(--ease);
   }
 
-  .nav-item:hover {
+  .dir-row[data-depth="1"] { padding-left: 10px; }
+  .dir-row[data-depth="2"] { padding-left: 20px; }
+  .dir-row[data-depth="3"] { padding-left: 30px; }
+  .dir-row[data-depth="4"] { padding-left: 40px; }
+  .dir-row[data-depth="5"] { padding-left: 50px; }
+  .dir-row[data-depth="6"] { padding-left: 60px; }
+
+  .dir-row:hover {
     background: var(--app-hover);
     color: var(--on-surface);
   }
 
-  .nav-item.is-active {
+  .dir-row.is-active {
     background: var(--md-sys-color-primary-container);
     color: var(--on-primary-container);
-    font-weight: 600;
   }
 
-  .nav-item.drop-hover,
-  .group-row.drop-hover {
-    background: var(--md-sys-color-primary-container);
-    color: var(--on-primary-container);
+  .dir-row.drop-hover {
     box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
   }
 
-  .nav-item__label {
+  .dir-main {
     flex: 1;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .nav-count {
-    display: inline-grid;
-    min-width: 24px;
-    height: 22px;
-    flex: none;
-    place-items: center;
-    padding: 0 7px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--on-surface) 8%, transparent);
-    color: var(--on-surface-variant);
-    font-size: 11px;
-    font-weight: 700;
-    line-height: 1;
-  }
-
-  .nav-item.is-active .nav-count {
-    background: color-mix(in srgb, var(--on-primary-container) 14%, transparent);
-    color: var(--on-primary-container);
-  }
-
-  .group-tree {
-    display: grid;
-    gap: 2px;
-    min-height: 0;
-  }
-
-  .group-row {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding-left: calc(var(--depth, 0) * 14px);
-    border-radius: var(--radius-md);
-    color: var(--on-surface-variant);
-    transition:
-      background-color 0.16s var(--ease),
-      color 0.16s var(--ease);
-  }
-
-  .group-row[data-depth="0"] { --depth: 0; }
-  .group-row[data-depth="1"] { --depth: 1; }
-  .group-row[data-depth="2"] { --depth: 2; }
-  .group-row[data-depth="3"] { --depth: 3; }
-  .group-row[data-depth="4"] { --depth: 4; }
-  .group-row[data-depth="5"] { --depth: 5; }
-  .group-row[data-depth="6"] { --depth: 6; }
-  .group-row[data-depth="7"] { --depth: 7; }
-  .group-row[data-depth="8"] { --depth: 8; }
-
-  .group-row:hover {
-    background: var(--app-hover);
-    color: var(--on-surface);
-  }
-
-  .group-row.is-active {
-    background: var(--md-sys-color-primary-container);
-    color: var(--on-primary-container);
-  }
-
-  .group-main {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex: 1;
-    min-width: 0;
-    min-height: 40px;
-    padding: 0 8px 0 12px;
-    border-radius: var(--radius-md);
-    color: inherit;
+    min-height: 38px;
+    padding: 0 8px;
     font-size: 13px;
-    font-weight: 500;
-    text-align: left;
   }
 
-  .group-row.is-active .group-main {
-    font-weight: 600;
-  }
-
-  .group-name {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .group-count {
-    color: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    opacity: 0.72;
-  }
-
-  .group-actions {
+  .dir-actions {
     display: none;
     align-items: center;
-    gap: 0;
-    padding-right: 4px;
+    padding-right: 2px;
   }
 
-  .group-row:hover .group-actions,
-  .group-row.is-active .group-actions,
-  .group-row:focus-within .group-actions {
+  .dir-row:hover .dir-actions,
+  .dir-row:focus-within .dir-actions,
+  .dir-row.is-active .dir-actions {
     display: flex;
   }
 
-  .group-action {
+  .dir-actions .icon-btn {
     width: 28px;
     height: 28px;
     border-radius: 8px;
   }
 
-  .group-action :global(.icon) {
-    font-size: 16px;
+  .dir-row.is-editing {
+    gap: 6px;
+    padding: 4px 6px;
   }
 
-  .group-row.editing {
-    gap: 8px;
-    min-height: 40px;
-    padding-right: 8px;
+  .dir-row.is-editing > :global(.icon) {
+    margin-left: 6px;
   }
 
-  .group-row.editing :global(.icon) {
-    margin-left: 12px;
-  }
-
-  .group-edit-input {
+  .dir-input {
     flex: 1;
     min-width: 0;
     min-height: 32px;
-    padding: 4px 10px;
-    border: 1px solid var(--md-sys-color-outline);
-    border-radius: var(--radius-sm);
-    background: var(--md-sys-color-surface-container-lowest);
-    color: var(--on-surface);
-    font-size: 13px;
-  }
-
-  .group-edit-input:focus {
-    border-color: var(--md-sys-color-primary);
-    outline: none;
-    box-shadow: 0 0 0 3px var(--app-ring);
-  }
-
-  .new-group {
-    margin-top: 2px;
-    border: 1px dashed var(--outline-variant);
-  }
-
-  .sidebar__footer {
-    display: grid;
-    gap: 10px;
-    padding-top: 14px;
-  }
-
-  .local-note {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 11px 12px;
-    border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--md-sys-color-success-container) 58%, transparent);
-    color: var(--md-sys-color-on-success-container);
-  }
-
-  .local-note :global(.icon) {
-    margin-top: 1px;
-  }
-
-  .local-note strong {
-    display: block;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 1.35;
-  }
-
-  .local-note span {
-    display: block;
-    font-size: 11px;
-    line-height: 1.4;
-    opacity: 0.86;
-  }
-
-  .sidebar__actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .sidebar__actions .btn {
-    flex: 1;
-  }
-
-  /* -- Espace de travail ---------------------------------------------------- */
-
-  .workspace {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .topbar {
-    position: relative;
-    z-index: 20;
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 16px;
-    height: var(--topbar-h);
-    padding: 0 24px;
-    background: var(--app-topbar);
-    border-bottom: 1px solid var(--app-border-soft);
-  }
-
-  .topbar__left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .topbar__brand {
-    display: none;
-    width: 32px;
-    height: 32px;
-    flex: none;
-    border-radius: 9px;
-  }
-
-  .topbar__title {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .topbar__eyebrow {
-    color: var(--on-surface-variant);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    line-height: 1.2;
-  }
-
-  .topbar__heading {
-    overflow: hidden;
-    font-size: 23px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    line-height: 1.2;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .topbar__actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: none;
-  }
-
-  :global(.topbar__theme),
-  .topbar__lock,
-  .topbar__settings {
-    display: none;
-  }
-
-  .top-error {
-    margin: 10px 16px 0;
-  }
-
-  .top-error-text {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .top-error-close {
-    width: 32px;
-    height: 32px;
-    margin: -4px -4px -4px 0;
-    border-radius: 9px;
-  }
-
-  .main {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .vault-layout {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(330px, 398px) minmax(0, 1fr);
-    height: 100%;
-    min-height: 0;
-  }
-
-  .list-pane {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    background: var(--app-list);
-    border-right: 1px solid var(--app-border-soft);
-  }
-
-  .list-toolbar {
-    display: grid;
-    gap: 12px;
-    flex: none;
-    padding: 18px 16px 12px;
-  }
-
-  .search-field {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 46px;
-    padding: 0 6px 0 13px;
-    border: 1px solid var(--app-border-soft);
-    border-radius: var(--radius-md);
-    background: var(--surface-container-low);
-    color: var(--on-surface-variant);
-    transition:
-      border-color 0.16s var(--ease),
-      box-shadow 0.16s var(--ease),
-      background-color 0.16s var(--ease);
-  }
-
-  .search-field:focus-within {
-    border-color: var(--md-sys-color-primary);
-    background: var(--app-field);
-    box-shadow: 0 0 0 3px var(--app-ring);
-  }
-
-  .search-field input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    border: 0;
-    outline: 0;
-    background: transparent;
-    color: var(--on-surface);
-    font-size: 14px;
-  }
-
-  .search-field input::placeholder {
-    color: var(--on-surface-variant);
-    opacity: 0.82;
-  }
-
-  .search-field input::-webkit-search-cancel-button {
-    display: none;
-  }
-
-  .search-clear {
-    display: inline-grid;
-    width: 36px;
-    height: 36px;
-    flex: none;
-    place-items: center;
-    border-radius: 10px;
-    color: var(--on-surface-variant);
-  }
-
-  .search-clear:hover {
-    background: var(--app-hover);
-    color: var(--on-surface);
-  }
-
-  .list-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    min-height: 24px;
-    padding: 0 4px;
-  }
-
-  .list-count {
-    overflow: hidden;
-    color: var(--on-surface-variant);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .list-pane > :global(nav) {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .list-footer {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 11px 18px;
-    border-top: 1px solid var(--app-border-soft);
-    color: var(--on-surface-variant);
-    font-size: 11px;
-    line-height: 1.3;
-  }
-
-  .list-footer__item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .detail-scrim {
-    display: none;
-  }
-
-  .detail-pane {
-    min-width: 0;
-    min-height: 0;
-    background: var(--app-detail);
-  }
-
-  .detail-sheet {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 22px clamp(22px, 3.2vw, 40px) 48px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--app-border) transparent;
-  }
-
-  .detail-content {
-    width: 100%;
-    max-width: 780px;
-    margin: 0 auto;
-  }
-
-  .detail-placeholder {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    min-height: 60vh;
-    padding: 32px 20px;
-    text-align: center;
-  }
-
-  .detail-placeholder__icon {
-    display: grid;
-    width: 72px;
-    height: 72px;
-    place-items: center;
-    border-radius: 24px;
-    background: var(--md-sys-color-primary-container);
-    color: var(--on-primary-container);
-  }
-
-  .detail-placeholder h3 {
-    font-size: 21px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-  }
-
-  .detail-placeholder p {
-    max-width: 340px;
-    color: var(--on-surface-variant);
-    font-size: 13.5px;
-    line-height: 1.6;
-  }
-
-  /* Contrôles de dossiers en vue étroite */
-  .narrow-group-controls,
-  .narrow-group-form {
-    display: none;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .narrow-group-select {
-    flex: 1;
-    min-width: 0;
-    height: 44px;
-    padding: 0 12px;
+    padding: 0 8px;
     border: 1px solid var(--app-control-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: var(--app-field);
     color: var(--on-surface);
+    font-size: 12.5px;
+  }
+
+  .dir-input:focus-visible {
+    outline: 0;
+    border-color: var(--md-sys-color-primary);
+    box-shadow: 0 0 0 3px var(--app-ring);
+  }
+
+  .new-dir {
+    color: var(--on-surface-variant);
     font-size: 13px;
-    font-weight: 500;
   }
 
-  .narrow-group-form .group-edit-input {
-    min-height: 40px;
+  .narrow-group-bar {
+    display: none;
+    align-items: center;
+    gap: 6px;
   }
 
-  @media (max-width: 1240px) {
-    :global(:root) {
-      --sidebar-w: 232px;
-    }
+  .narrow-group-bar .select-wrap {
+    flex: 1;
+    min-width: 0;
+  }
 
-    .vault-layout {
-      grid-template-columns: minmax(300px, 356px) minmax(0, 1fr);
-    }
+  .narrow-group-bar .select {
+    width: 100%;
+    min-width: 0;
   }
 
   @media (max-width: 1080px) {
-    :global(:root) {
-      --sidebar-w: 76px;
-    }
-
-    .sidebar {
-      align-items: center;
-      padding: 18px 12px 14px;
-    }
-
-    .sidebar__brand {
-      padding: 2px 0 16px;
-    }
-
-    .brand-copy,
-    .vault-card__text,
-    .nav-item__label,
-    .nav__label,
-    .local-note div,
-    .sidebar__actions .btn span:not(.icon) {
-      display: none;
-    }
-
-    .vault-card {
-      width: 48px;
-      height: 48px;
-      justify-content: center;
-      margin: 0 0 16px;
-      padding: 0;
-      border-radius: 15px;
-    }
-
-    .nav {
-      width: 100%;
-      align-items: center;
-      gap: 14px;
-    }
-
-    .nav__group {
-      width: 100%;
-      justify-items: center;
-      gap: 6px;
-    }
-
-    .nav-item {
-      width: 48px;
-      justify-content: center;
-      padding: 0;
-      border-radius: 15px;
-    }
-
-    .nav-item .nav-count {
-      position: absolute;
-      top: 2px;
-      right: 2px;
-      min-width: 18px;
-      height: 18px;
-      padding: 0 4px;
-      font-size: 10px;
-    }
-
-    .group-tree {
-      width: 100%;
-      justify-items: center;
-    }
-
-    .group-row {
-      width: 48px;
-      padding-left: 0;
-    }
-
-    .group-main {
-      justify-content: center;
-      padding: 0;
-      min-height: 48px;
-      border-radius: 15px;
-    }
-
-    .group-name,
-    .group-count,
-    .group-actions {
-      display: none;
-    }
-
-    .group-row.editing {
-      display: none;
-    }
-
-    .new-group {
-      width: 48px;
-      min-height: 48px;
-      border-radius: 15px;
-    }
-
-    .sidebar__footer {
-      width: 100%;
-      justify-items: center;
-    }
-
-    .local-note {
-      width: 48px;
-      height: 48px;
-      align-items: center;
-      justify-content: center;
-      padding: 0;
-      border-radius: 15px;
-    }
-
-    .local-note :global(.icon) {
-      margin-top: 0;
-    }
-
-    .sidebar__actions {
-      flex-direction: column;
-      width: 100%;
-    }
-
-    .sidebar__actions .btn {
-      width: 48px;
-      flex: none;
-      min-height: 48px;
-      padding: 0;
-      border-radius: 15px;
-    }
-
-    .sidebar__actions .btn span:not(.icon) {
-      display: none;
-    }
-
-    .vault-layout {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .detail-pane {
-      position: fixed;
-      inset: 0 0 0 auto;
-      z-index: 60;
-      width: min(520px, 100vw);
-      transform: translateX(102%);
-      visibility: hidden;
-      box-shadow: -20px 0 60px rgb(4 8 20 / 0.28);
-      transition:
-        transform 0.26s var(--ease),
-        visibility 0s linear 0.26s;
-    }
-
-    .detail-pane.is-open {
-      transform: translateX(0);
-      visibility: visible;
-      transition:
-        transform 0.26s var(--ease),
-        visibility 0s linear 0s;
-    }
-
-    .detail-scrim {
-      position: fixed;
-      inset: 0;
-      z-index: 55;
-      display: block;
-      background: rgb(4 8 20 / 0.5);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.2s var(--ease);
-    }
-
-    .detail-scrim.is-open {
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    .list-pane {
-      border-right: 0;
+    .narrow-group-bar {
+      display: flex;
     }
   }
 
   @media (max-width: 767px) {
-    :global(:root) {
-      --topbar-h: 60px;
-    }
-
-    .app {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .sidebar {
-      display: none;
-    }
-
-    .topbar {
-      gap: 8px;
-      padding: 0 12px;
-    }
-
-    .topbar__brand {
-      display: block;
-    }
-
-    .topbar__eyebrow {
-      display: none;
-    }
-
-    .topbar__heading {
-      font-size: 18px;
-      letter-spacing: -0.02em;
-    }
-
-    .topbar__actions {
-      gap: 2px;
-    }
-
-    .topbar__add {
-      width: 44px;
-      padding: 0;
-      flex: none;
-    }
-
-    .topbar__add-label,
-    .save-label {
-      display: none;
-    }
-
-    .topbar__save {
-      width: 40px;
-      min-height: 40px;
-      padding: 0;
-    }
-
-    :global(.topbar__theme),
-    .topbar__lock,
-    .topbar__settings {
-      display: inline-grid;
-    }
-
-    .topbar__save {
-      display: inline-grid;
-    }
-
-    .list-toolbar {
-      gap: 10px;
-      padding: 12px 12px 10px;
-    }
-
-    .narrow-group-controls,
-    .narrow-group-form {
-      display: flex;
-    }
-
-    .detail-pane {
-      width: 100vw;
-      box-shadow: none;
-    }
-
-    .detail-sheet {
-      padding: 12px 16px 28px;
-    }
-
-    .list-footer {
-      padding: 10px 12px;
-    }
-  }
-
-  @media (max-width: 420px) {
-    .list-footer__item:last-child {
-      display: none;
+    .page-error {
+      margin: 8px 12px 0;
     }
   }
 </style>
