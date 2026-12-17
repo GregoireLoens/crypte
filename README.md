@@ -26,7 +26,6 @@
 
 ```
 crypte/
-├── PLAN.md            # cadrage, décisions, roadmap
 ├── Makefile           # build / dev / check / sécurité en une commande
 ├── deny.toml          # politique cargo-deny (licences, sources, avis)
 ├── scripts/
@@ -129,7 +128,7 @@ passe : la conformité se vérifie avec des outils reconnus et un référentiel
 
 Le workflow [`.github/workflows/security.yml`](.github/workflows/security.yml)
 rejoue ces contrôles à chaque push/PR et chaque semaine. Un audit de sécurité
-externe reste l'objectif v2 (voir [PLAN.md](PLAN.md)).
+externe reste l'objectif v2.
 
 ## Licence
 
