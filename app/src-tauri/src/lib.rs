@@ -504,6 +504,38 @@ mod tests {
     }
 
     #[test]
+    fn csp_is_strict_and_forbids_inline_scripts() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("JSON valide");
+        let csp = conf["app"]["security"]["csp"]
+            .as_str()
+            .expect("CSP absente de tauri.conf.json");
+
+        for directive in [
+            "default-src 'self'",
+            "style-src 'self'",
+            "font-src 'self'",
+            "img-src 'self'",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ] {
+            assert!(
+                csp.contains(directive),
+                "directive CSP manquante : {directive}"
+            );
+        }
+        assert!(
+            !csp.contains("unsafe-inline"),
+            "CSP trop permissive : {csp}"
+        );
+        assert!(!csp.contains("unsafe-eval"), "CSP trop permissive : {csp}");
+        assert!(!csp.contains("https://"), "CSP ouverte au réseau : {csp}");
+        assert!(!csp.contains('*'), "CSP avec wildcard : {csp}");
+    }
+
+    #[test]
     fn credentials_require_password_or_keyfile() {
         assert!(build_credentials("", None).is_err());
         assert!(build_credentials("", Some("  ")).is_err());

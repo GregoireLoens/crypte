@@ -1,0 +1,63 @@
+# Contrôles de sécurité automatisés de Crypte.
+#   - cargo audit  : avis RustSec (vulnérabilités, yanked, unmaintained)
+#   - cargo deny   : politique dépendances (deny.toml : licences, bans, sources)
+#   - tests sécu   : confidentialité au repos, intégrité, permissions, en-têtes malformés
+#   - interop      : échange KDBX avec KeePassXC (implémentation de référence)
+#   - fuzz         : cargo-fuzz/libFuzzer sur l'ouverture de coffre (60 s)
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Rattrape les nouveaux avis RustSec même sans changement de code.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependances:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+      - name: cargo audit (RustSec)
+        run: cargo audit
+      - name: cargo deny (politique deny.toml)
+        run: cargo deny check
+
+  tests-securite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests crypte-core (sécurité, coffre, fichiers clés, générateur)
+        run: cargo test -p crypte-core
+
+  interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer KeePassXC (keepassxc-cli)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y keepassxc
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Interopérabilité KDBX avec KeePassXC
+        run: ./scripts/test-interop.sh
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Installer cargo-fuzz
+        run: cargo install --locked cargo-fuzz
+      - name: Fuzzing de l'ouverture KDBX (60 s)
+        run: ./scripts/fuzz.sh fuzz_kdbx_open 60

@@ -1,4 +1,4 @@
-.PHONY: build dev check fmt test install update uninstall test-install
+.PHONY: build dev check fmt test install update uninstall test-install security interop fuzz
 
 ## Build release -> dist/ (AppImage + binaire lancéable, voir scripts/build-release.sh)
 build:
@@ -43,3 +43,15 @@ test:
 ## Tests sandbox du script d'installation (aucun réseau, voir scripts/test-install.sh)
 test-install:
 	./scripts/test-install.sh
+
+## Contrôles de sécurité : cargo audit + cargo deny + tests sécurité + interop KeePassXC
+security:
+	./scripts/security-check.sh
+
+## Interopérabilité KDBX avec KeePassXC (keepassxc-cli requis)
+interop:
+	./scripts/test-interop.sh
+
+## Fuzzing KDBX (nightly + cargo-fuzz requis ; FUZZ_SECONDS=60 par défaut)
+fuzz:
+	./scripts/fuzz.sh

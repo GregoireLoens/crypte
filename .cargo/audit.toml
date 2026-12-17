@@ -1,0 +1,18 @@
+# Politique cargo-audit (base d'avis RustSec).
+# Lancer localement : `cargo audit`.
+
+[advisories]
+ignore = [
+    # chrono 0.4.45 : « unmaintained » (RUSTSEC-2026-0543), dépendance
+    # transitive de keepass 0.18.x (dates KDBX), sans vulnérabilité connue.
+    # À retirer dès que keepass migre vers un crate maintenu.
+    # Revue le 2026-12-17.
+    "RUSTSEC-2026-0543",
+]
+
+[output]
+# Échoue aussi sur les avis informatifs (unmaintained, unsound) et yanked.
+deny = ["unmaintained", "unsound", "yanked"]
+format = "terminal"
+quiet = false
+show_tree = true

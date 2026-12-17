@@ -161,8 +161,11 @@ impl Vault {
     pub fn open_with(path: impl AsRef<Path>, credentials: Credentials) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let key = credentials.to_database_key()?;
-        let mut file = File::open(&path)?;
-        let db = Database::open(&mut file, key)?;
+        // Validation défensive de l'en-tête (accès bornés + limites KDF) avant
+        // de confier le fichier au parseur de la crate `keepass`.
+        let data = std::fs::read(&path)?;
+        crate::kdbx_guard::validate_header(&data)?;
+        let db = Database::parse(&data, key)?;
         Ok(Self {
             db,
             path,
@@ -221,6 +224,20 @@ impl Vault {
         self.credentials.keyfile()?.name().map(str::to_string)
     }
 
+    /// Aligne la version du format avant sauvegarde.
+    ///
+    /// `Database::upgrade` ne gère que KDBX 4.0 → 4.1. Un coffre KDBX 3.x
+    /// (créé par KeePassXC CLI ou une ancienne version de KeePass) est lu sans
+    /// perte par la crate ; son modèle interne est compatible avec l'écriture
+    /// KDBX 4.1, on réaligne donc la version cible avant `upgrade()`.
+    fn upgrade_format(&mut self) -> Result<()> {
+        if matches!(self.db.config.version, keepass::DatabaseVersion::KDB3(_)) {
+            self.db.config.version = keepass::CURRENT_TARGET_DATABASE_VERSION;
+        }
+        self.db.upgrade()?;
+        Ok(())
+    }
+
     /// Sauvegarde atomique : l'ancienne version est d'abord copiée en
     /// `.bak`, puis l'écriture se fait dans un temporaire suivi de `rename`.
     ///
@@ -245,10 +262,12 @@ impl Vault {
         if keep_backup && self.path.exists() {
             self.write_backup()?;
         }
+        // Les formats KDBX 4.0 et 3.x sont réécrits en KDBX 4.1 (la crate ne
+        // sait pas convertir 3.x directement, voir `upgrade_format`).
+        self.upgrade_format()?;
         let tmp = self.sibling(".tmp");
         {
             let mut file = open_private(&tmp, false)?;
-            self.db.upgrade()?;
             self.db.save(&mut file, key)?;
             file.flush()?;
             file.sync_all()?;

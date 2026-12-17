@@ -11,6 +11,7 @@ secrecy = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
 thiserror = { workspace = true }
+zeroize = { workspace = true }
 rand = "0.9"
 
 [dev-dependencies]

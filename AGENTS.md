@@ -21,13 +21,14 @@ open source** (Apache-2.0). Le coffre est un fichier `.kdbx` standard
 ```
 crypte/
 ├── crates/crypte-core/   # cœur Rust : KDBX, crypto, CRUD, générateur, fichiers clés
+├── fuzz/                 # cibles cargo-fuzz (hors workspace, nightly)
 ├── app/                  # application Tauri 2
 │   ├── src/              # frontend Svelte (routes, composants, api, tokens)
 │   ├── src-tauri/        # backend Tauri (commandes) et icônes
 │   └── static/           # polices et logos servis par le frontend
-├── scripts/              # build release, installation, tests d'installation
-├── .github/workflows/    # release.yml : publie la release GitHub sur tag v*
-└── Makefile              # build / dev / check / install / update / uninstall
+├── scripts/              # build release, installation, interop, sécurité, fuzz
+├── .github/workflows/    # release.yml (releases sur tag v*) + security.yml (audit, interop, fuzz)
+└── Makefile              # build / dev / check / install / update / uninstall / security
 ```
 
 ## 3. Commandes
@@ -41,6 +42,9 @@ cargo test -p crypte-core   # cœur Rust seul
 make install    # installe l'AppImage de dist/ (rebuild si vide)
 make update     # rebuild complet puis réinstallation locale
 make uninstall  # désinstalle (les coffres .kdbx ne sont jamais touchés)
+make security   # cargo audit + cargo deny + tests sécurité + interop KeePassXC
+make interop    # interopérabilité KDBX avec keepassxc-cli
+make fuzz       # fuzzing KDBX (nightly + cargo-fuzz, FUZZ_SECONDS=60)
 ```
 
 **Avant tout commit : `make check` doit passer intégralement** (zéro warning

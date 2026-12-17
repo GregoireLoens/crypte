@@ -1,9 +1,11 @@
 [workspace]
 resolver = "2"
 members = ["crates/crypte-core", "app/src-tauri"]
+# Crate de fuzzing autonome (toolchain nightly + cargo-fuzz), hors du workspace.
+exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.3.7"
+version = "0.3.8"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -14,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["serde", "v4"] }
 thiserror = "2"
+zeroize = "1"
 
 # Optimisations release (voir https://tauri.app/concept/size/#cargo-configuration)
 [profile.release]

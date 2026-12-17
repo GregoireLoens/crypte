@@ -23,24 +23,34 @@
 ```
 crypte/
 ├── PLAN.md            # cadrage, décisions, roadmap
-├── Makefile           # build / dev / check en une commande
+├── Makefile           # build / dev / check / sécurité en une commande
+├── deny.toml          # politique cargo-deny (licences, sources, avis)
 ├── scripts/
 │   ├── build-release.sh   # make build (AppImage + binaire dans dist/)
 │   ├── install.sh         # installation / mise à jour en une ligne
-│   └── test-install.sh    # tests sandbox d'install.sh (sans réseau)
+│   ├── test-install.sh    # tests sandbox d'install.sh (sans réseau)
+│   ├── security-check.sh  # make security (audit + deny + tests + interop)
+│   ├── test-interop.sh    # make interop (échange KDBX avec KeePassXC)
+│   └── fuzz.sh            # make fuzz (cargo-fuzz, 60 s par défaut)
+├── fuzz/              # cibles cargo-fuzz (hors workspace)
 ├── crates/
-│   └── crypte-core/   # cœur Rust : ouverture/écriture kdbx, CRUD, générateur
-└── app/               # application Tauri 2 + frontend Svelte
+│   └── crypte-core/   # cœur Rust : KDBX, CRUD, générateur, tests sécurité
+├── app/               # application Tauri 2 + frontend Svelte
+└── .github/workflows/ # release.yml + security.yml
 ```
 
 ## Installation (Linux x86-64)
+
+Prérequis : `curl` et `sha256sum` (paquet `coreutils`). Aucune compilation ni
+droit root : le script télécharge la dernière AppImage depuis la release GitHub,
+vérifie sa somme SHA-256 et l'installe dans `~/.local`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GregoireLoens/crypte/main/scripts/install.sh | bash
 ```
 
-Installe la dernière release (AppImage vérifiée par somme SHA-256) :
-commande `crypte` dans `~/.local/bin`, icône et entrée dans le menu des applications.
+Installe la dernière release : commande `crypte` dans `~/.local/bin`, icône et
+entrée dans le menu des applications.
 
 - **Mettre à jour** : relancer exactement la même commande (no-op si déjà à jour) —
   ou son alias explicite `--update`.
@@ -88,10 +98,34 @@ les installeurs : un build Windows/macOS se fait sur l'OS cible).
 
 ```sh
 make dev        # app desktop en dev (Vite + Tauri)
-make check      # fmt --check + clippy zéro warning + tests + svelte-check
-make test       # tests Rust uniquement
+make check      # fmt --check + clippy zéro warning + tests + svelte-check + tests d'install
+make test       # tests Rust uniquement (inclut tests/security.rs)
 cargo test -p crypte-core   # cœur Rust seul
+make security   # cargo audit + cargo deny + tests sécurité + interop KeePassXC
+make interop    # échange KDBX avec KeePassXC (keepassxc-cli requis)
+make fuzz       # fuzzing KDBX (nightly + cargo-fuzz, FUZZ_SECONDS=60)
 ```
+
+## Sécurité
+
+Politique de divulgation et périmètre : [SECURITY.md](SECURITY.md).
+
+Il n'existe pas d'outil unique qui « certifie » un gestionnaire de mots de
+passe : la conformité se vérifie avec des outils reconnus et un référentiel
+(OWASP ASVS), puis par un audit externe. Les contrôles automatisés disponibles :
+
+| Contrôle | Outil / référentiel | Commande |
+|---|---|---|
+| Vulnérabilités des dépendances | RustSec `cargo-audit` | `make security` |
+| Politique supply chain (avis, licences, sources, yanked) | `cargo-deny` + `deny.toml` | `make security` |
+| Confidentialité au repos, intégrité, permissions `0600`, non-fuite des secrets, en-têtes KDBX hostiles et KDF démesurés | tests Rust (`crates/crypte-core/tests/security.rs`) | `make check` |
+| Conformité au format KDBX | KeePassXC (`keepassxc-cli`, implémentation de référence) | `make interop` |
+| Robustesse de l'ouverture de coffre (panics, entrées malformées) | `cargo-fuzz` (libFuzzer) | `make fuzz` |
+| CSP Tauri stricte (sans `unsafe-inline`) | test de configuration | `make check` |
+
+Le workflow [`.github/workflows/security.yml`](.github/workflows/security.yml)
+rejoue ces contrôles à chaque push/PR et chaque semaine. Un audit de sécurité
+externe reste l'objectif v2 (voir [PLAN.md](PLAN.md)).
 
 ## Licence
 

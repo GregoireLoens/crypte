@@ -36,6 +36,12 @@ pub enum Error {
 
     #[error("fichier clé : {0}")]
     KeyFile(String),
+
+    #[error("en-tête KDBX refusé : {0}")]
+    InvalidHeader(String),
+
+    #[error("paramètres KDF refusés : {0}")]
+    InvalidKdf(String),
 }
 
 // La crate `keepass` n'a pas d'erreur unifiée : on convertit chaque type
