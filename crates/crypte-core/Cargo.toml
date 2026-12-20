@@ -2,7 +2,7 @@
 name = "crypte-core"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "Cœur Crypte : lecture/écriture KDBX, CRUD d'entrées, générateur de mots de passe"
 
 [dependencies]
