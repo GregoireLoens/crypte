@@ -47,7 +47,7 @@
 | Import/export malveillant ou involontaire | Confirmation explicite « secrets en clair », écriture `0600` atomique, validation des lignes, doublons ignorés | `features.rs`, `transfer.rs` |
 | Dépendances vulnérables | `cargo-audit` (RustSec), `cargo-deny` (licences/sources/yanked), `Cargo.lock`, workflow `Security` hebdomadaire | `make security` |
 | Chaîne d'approvisionnement de la release | Build CI sur tag, sommes SHA-256, signature cosign keyless + attestation de provenance, SBOM CycloneDX | Workflow `Release`, `SECURITY.md` |
-| Accès non surveillé à la machine | Verrouillage manuel, verrouillage auto sur inactivité (sauvegarde préalable) | `SettingsDialog.test.ts`, `page.test.ts` ; verrouillage veille/OS à venir |
+| Accès non surveillé à la machine | Verrouillage manuel, verrouillage auto sur inactivité (sauvegarde du coffre puis purge des brouillons et de l’état sensible) | `SettingsView.test.ts`, `page.test.ts` ; verrouillage veille/OS à venir |
 
 ## 4. Hors périmètre / risques résiduels
 

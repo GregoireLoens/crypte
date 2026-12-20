@@ -56,10 +56,12 @@ Page **Réglages** (barre latérale ou navigation mobile) :
   jamais), délai d’effacement du presse-papiers (5 à 120 s), effacement du
   presse-papiers au verrouillage, verrouillage immédiat et accès rapide aux
   mots de passe à vérifier.
-- En cas de verrouillage automatique, les modifications en cours sont
-  enregistrées avant le verrouillage.
-- Le verrouillage manuel et la fermeture de la fenêtre demandent quoi faire
-  des modifications non enregistrées (enregistrer, abandonner ou annuler).
+- En cas de verrouillage automatique, le coffre est sauvegardé si nécessaire,
+  puis les brouillons non soumis de l’éditeur et l’état sensible de l’interface
+  sont purgés.
+- Le verrouillage manuel demande confirmation avant d’abandonner un brouillon ;
+  la fermeture de la fenêtre demande quoi faire des modifications non
+  enregistrées (enregistrer, abandonner ou annuler).
 - Les réglages sont stockés localement (`settings.json`, permissions `0600`),
   jamais de secret dedans.
 
@@ -98,10 +100,16 @@ Page **Réglages** (barre latérale ou navigation mobile) :
 - **Exporter en JSON** : export complet (groupes, tags, favoris, champs
   personnalisés, OTP, notes).
 - **Exporter en CSV** : colonnes compatibles KeePassXC (`Group`, `Title`,
-  `Username`, `Password`, `URL`, `Notes`, `Tags`, `OTP`).
-- **Importer en JSON/CSV** : importe un export Crypte ou un CSV KeePassXC. Les
-  doublons (même groupe, titre, identifiant et URL) sont ignorés ; un rapport
-  indique les entrées importées, ignorées et les erreurs. L’import est
+  `Username`, `Password`, `URL`, `Notes`, `Tags`, `OTP`). Les tags simples
+  restent séparés par `;` ; une cellule JSON est utilisée uniquement lorsqu’un
+  tag contient un séparateur, un guillemet ou un crochet, afin de préserver sa
+  valeur lors d’un round-trip Crypte. Pour échanger ces cas particuliers avec
+  un autre logiciel, privilégie l’export JSON.
+- **Importer en JSON/CSV** : importe un export Crypte ou un CSV KeePassXC,
+  y compris les anciens tags séparés par `;` ou `,`. Les espaces des valeurs
+  sont conservés : ils sont significatifs dans les mots de passe et les notes.
+  Les doublons (même groupe, titre, identifiant et URL) sont ignorés ; un
+  rapport indique les entrées importées, ignorées et les erreurs. L’import est
   enregistré avec un backup `.bak` de la version précédente.
 - ⚠️ **Les exports contiennent les secrets en clair.** Crypte demande une
   confirmation, écrit le fichier atomiquement avec des permissions propriétaire

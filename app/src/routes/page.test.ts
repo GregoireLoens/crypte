@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import Page from "./+page.svelte";
 import type { EntryDetails, EntryInfo, GroupInfo, VaultStatus } from "$lib/types";
 
@@ -69,6 +69,16 @@ vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: windowApi.getCurrentWindow,
 }));
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function makeStatus(overrides: Partial<VaultStatus> = {}): VaultStatus {
   return {
     path: "/tmp/coffre.kdbx",
@@ -84,6 +94,17 @@ const entry: EntryInfo = {
   title: "GitHub",
   username: "alice",
   url: "https://github.com",
+  group: "Internet",
+  tags: [],
+  favorite: false,
+  has_totp: false,
+};
+
+const otherEntry: EntryInfo = {
+  uuid: "22222222-2222-4222-8222-222222222222",
+  title: "GitLab",
+  username: "bob",
+  url: "https://gitlab.com",
   group: "Internet",
   tags: [],
   favorite: false,
@@ -127,10 +148,22 @@ describe("page principale", () => {
     api.lastVaultPath.mockResolvedValue(null);
     api.keyfileForVault.mockResolvedValue(null);
     api.vaultStatus.mockResolvedValue(makeStatus());
+    api.vaultOpen.mockResolvedValue(makeStatus());
     api.entriesList.mockImplementation(async () => currentEntries);
-    api.entriesSearch.mockImplementation(async () => currentEntries);
+    api.entriesSearch.mockImplementation(async (query: string) => {
+      const normalized = query.toLowerCase();
+      return currentEntries.filter((item) =>
+        `${item.title} ${item.username ?? ""} ${item.url ?? ""}`
+          .toLowerCase()
+          .includes(normalized),
+      );
+    });
     api.groupsList.mockResolvedValue(groups);
-    api.entryGet.mockResolvedValue(details);
+    api.entryGet.mockImplementation(async (uuid: string) => ({
+      ...details,
+      info: currentEntries.find((item) => item.uuid === uuid) ?? entry,
+    }));
+    api.generatePassword.mockResolvedValue("Gen3rated-Passw0rd!");
     api.vaultSave.mockResolvedValue(makeStatus());
     api.vaultLock.mockResolvedValue(undefined);
     api.vaultBackupList.mockResolvedValue([]);
@@ -296,5 +329,135 @@ describe("page principale", () => {
     expect(
       await screen.findByRole("dialog", { name: "Palette de commandes" }),
     ).toBeInTheDocument();
+  });
+
+  it("garde le coffre canonique pendant une recherche et ignore les réponses obsolètes", async () => {
+    const favoriteEntry = { ...entry, favorite: true };
+    currentEntries = [favoriteEntry, otherEntry];
+    const first = deferred<EntryInfo[]>();
+    const second = deferred<EntryInfo[]>();
+    api.entriesSearch
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    render(Page);
+    await screen.findByText("GitLab");
+
+    const input = screen.getByLabelText("Rechercher dans le coffre");
+    await fireEvent.input(input, { target: { value: "GitHub" } });
+    await new Promise((resolve) => setTimeout(resolve, 225));
+    await waitFor(() => expect(api.entriesSearch).toHaveBeenCalledTimes(1));
+    await fireEvent.input(input, { target: { value: "GitLab" } });
+    await new Promise((resolve) => setTimeout(resolve, 225));
+    await waitFor(() => expect(api.entriesSearch).toHaveBeenCalledTimes(2));
+
+    second.resolve([otherEntry]);
+    expect(
+      await screen.findByText("1 résultat pour « GitLab »"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByTitle("Toutes les entrées")[0].textContent).toContain("2");
+    expect(screen.getByTitle("Favoris").textContent).toContain("1");
+
+    first.resolve([favoriteEntry]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText("1 résultat pour « GitLab »")).toBeInTheDocument();
+    expect(screen.queryByText("1 résultat pour « GitHub »")).not.toBeInTheDocument();
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Rechercher une entrée/ }),
+    );
+    const palette = await screen.findByRole("dialog", {
+      name: "Palette de commandes",
+    });
+    expect(within(palette).getByText("GitHub")).toBeInTheDocument();
+    expect(within(palette).getByText("GitLab")).toBeInTheDocument();
+    await fireEvent.click(palette);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Palette de commandes" }),
+      ).not.toBeInTheDocument(),
+    );
+
+    await fireEvent.click(screen.getByTitle("Générateur de mots de passe"));
+    const target = await screen.findByLabelText(/Entrée à mettre à jour/);
+    expect(within(target).getByRole("option", { name: "GitHub" })).toBeInTheDocument();
+    expect(within(target).getByRole("option", { name: "GitLab" })).toBeInTheDocument();
+  });
+
+  it("affiche une erreur d’audit et permet de la relancer", async () => {
+    api.vaultAudit.mockRejectedValueOnce(new Error("audit indisponible"));
+    render(Page);
+    await screen.findByText("GitHub");
+
+    await fireEvent.click(screen.getByTitle("À vérifier"));
+    expect(await screen.findByText("Analyse impossible")).toBeInTheDocument();
+    expect(screen.queryByText("Tout est en ordre")).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByTitle("Réglages"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Analyse impossible/,
+    );
+    await fireEvent.click(screen.getByRole("button", { name: /Réessayer/ }));
+    await waitFor(() => expect(api.vaultAudit).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/0 faible\(s\)/)).toBeInTheDocument();
+  });
+
+  it("purge les brouillons sans les réafficher après déverrouillage", async () => {
+    api.lastVaultPath.mockResolvedValue("/tmp/coffre.kdbx");
+    render(Page);
+    await screen.findByText("GitHub");
+
+    const editButtons = await screen.findAllByTitle("Modifier l’entrée");
+    await fireEvent.click(editButtons[0]);
+    await fireEvent.input(screen.getByLabelText(/^Mot de passe$/), {
+      target: { value: "brouillon-secret" },
+    });
+    await fireEvent.click(screen.getAllByTitle("Verrouiller le coffre")[0]);
+
+    const unlockButton = await screen.findByRole("button", {
+      name: "Déverrouiller",
+    });
+    expect(screen.queryByDisplayValue("brouillon-secret")).not.toBeInTheDocument();
+    await fireEvent.input(screen.getByLabelText(/Mot de passe maître/), {
+      target: { value: "master" },
+    });
+    await fireEvent.click(unlockButton);
+    await waitFor(() => expect(api.vaultOpen).toHaveBeenCalled());
+    await screen.findAllByText("GitHub");
+
+    expect(
+      screen.queryByRole("dialog", { name: "Modifier l’entrée" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("brouillon-secret")).not.toBeInTheDocument();
+  });
+
+  it("ignore une ancienne réponse après verrouillage et réouverture", async () => {
+    api.lastVaultPath.mockResolvedValue("/tmp/coffre.kdbx");
+    render(Page);
+    await screen.findByText("GitHub");
+
+    const pending = deferred<EntryInfo[]>();
+    api.entriesList.mockReturnValueOnce(pending.promise);
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Créer une sauvegarde \.bak/i }),
+    );
+    await waitFor(() => expect(api.entriesList).toHaveBeenCalledTimes(2));
+
+    await fireEvent.click(screen.getAllByTitle("Verrouiller le coffre")[0]);
+    const unlockButton = await screen.findByRole("button", {
+      name: "Déverrouiller",
+    });
+    await fireEvent.input(screen.getByLabelText(/Mot de passe maître/), {
+      target: { value: "master" },
+    });
+    await fireEvent.click(unlockButton);
+    await waitFor(() => expect(api.entriesList).toHaveBeenCalledTimes(3));
+    await screen.findAllByText("GitHub");
+
+    pending.resolve([
+      { ...otherEntry, uuid: "ancienne", title: "Ancienne entrée" },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("Ancienne entrée")).not.toBeInTheDocument();
+    expect(screen.getAllByText("GitHub").length).toBeGreaterThan(0);
   });
 });

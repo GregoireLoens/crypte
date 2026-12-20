@@ -172,11 +172,12 @@ describe("accessibilité (axe-core)", () => {
       props: {
         settings,
         vaultStatus: status,
-        auditReport: report,
+        auditState: { status: "ready", report },
         onsettingsupdated: vi.fn(),
         onvaultchanged: vi.fn(),
         onlocknow: vi.fn(),
         onviewreview: vi.fn(),
+        onauditretry: vi.fn(),
       },
     });
     await expectAccessible(container);

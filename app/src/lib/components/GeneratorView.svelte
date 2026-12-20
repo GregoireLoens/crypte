@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { EntryInfo, EntryDraft, PasswordOptions } from "$lib/types";
   import * as api from "$lib/api";
   import { clipboardClearSeconds, copyWithAutoClear } from "$lib/clipboard";
@@ -25,6 +26,15 @@
   // svelte-ignore state_referenced_locally
   let target = $state(initialTarget);
   let busy = $state(false);
+  let destroyed = false;
+  let generation = 0;
+  let applyGeneration = 0;
+
+  onDestroy(() => {
+    destroyed = true;
+    generation += 1;
+    applyGeneration += 1;
+  });
 
   const options = $derived({
     length,
@@ -66,13 +76,18 @@
   );
 
   async function regenerate() {
+    const request = ++generation;
     try {
       const opts: PasswordOptions = {
         ...options,
       };
-      generated = await api.generatePassword(opts);
+      const password = await api.generatePassword(opts);
+      if (destroyed || request !== generation) return;
+      generated = password;
     } catch (e) {
-      onnotify(String(e), { icon: "error", error: true });
+      if (!destroyed && request === generation) {
+        onnotify(String(e), { icon: "error", error: true });
+      }
     }
   }
 
@@ -93,14 +108,17 @@
   });
 
   async function copy() {
-    if (!generated) return;
+    const password = generated;
+    if (!password || destroyed) return;
     try {
-      await copyWithAutoClear(generated);
+      await copyWithAutoClear(password);
+      if (destroyed) return;
       onnotify(
         `Mot de passe copié · effacement dans ${clipboardClearSeconds()} s`,
         { icon: "content_copy" },
       );
     } catch {
+      if (destroyed) return;
       onnotify("Copie impossible. Sélectionnez le mot de passe manuellement.", {
         icon: "error",
         error: true,
@@ -110,14 +128,24 @@
 
   async function applyToEntry() {
     const entry = entries.find((item) => item.uuid === target);
-    if (!entry || !generated || busy) return;
+    const password = generated;
+    if (!entry || !password || busy || destroyed) return;
+    const request = ++applyGeneration;
+    const generationAtStart = generation;
     busy = true;
     try {
       const details = await api.entryGet(entry.uuid);
+      if (
+        destroyed ||
+        request !== applyGeneration ||
+        generation !== generationAtStart
+      ) {
+        return;
+      }
       const draft: EntryDraft = {
         title: details.info.title,
         username: details.info.username,
-        password: generated,
+        password,
         url: details.info.url,
         notes: details.notes,
         tags: details.info.tags,
@@ -126,14 +154,18 @@
         favorite: details.info.favorite,
       };
       await api.entryUpdate(entry.uuid, draft);
+      if (destroyed || request !== applyGeneration) return;
       await onapplied(entry.uuid);
+      if (destroyed || request !== applyGeneration) return;
       onnotify(`Mot de passe mis à jour pour « ${entry.title} »`, {
         icon: "key",
       });
     } catch (e) {
-      onnotify(String(e), { icon: "error", error: true });
+      if (!destroyed && request === applyGeneration) {
+        onnotify(String(e), { icon: "error", error: true });
+      }
     } finally {
-      busy = false;
+      if (!destroyed && request === applyGeneration) busy = false;
     }
   }
 </script>

@@ -4,7 +4,7 @@
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
   import type {
-    AuditReport,
+    AuditState,
     EntryDetails,
     EntryDraft,
     EntryInfo,
@@ -27,6 +27,11 @@
   type View = "vault" | "generator" | "settings";
   type Filter = "all" | "favorites" | "review" | "recent";
   type ToastMessage = { message: string; icon?: string; error?: boolean };
+  type SearchState =
+    | { status: "idle" }
+    | { status: "loading"; query: string }
+    | { status: "ready"; query: string; results: EntryInfo[] }
+    | { status: "error"; query: string; message: string };
 
   const FILTERS: Filter[] = ["all", "favorites", "review", "recent"];
   const FILTER_TITLES: Record<Filter, string> = {
@@ -39,9 +44,11 @@
 
   let unlocked = $state(false);
   let status = $state<VaultStatus | null>(null);
+  // `entries` est toujours le coffre complet ; seule la liste dérivée est filtrée.
   let entries = $state<EntryInfo[]>([]);
   let groups = $state<GroupInfo[]>([]);
-  let auditReport = $state<AuditReport | null>(null);
+  let auditState = $state<AuditState>({ status: "idle" });
+  let searchState = $state<SearchState>({ status: "idle" });
   let selectedGroup = $state<string | null>(null);
   let query = $state("");
   let filter = $state<Filter>("all");
@@ -57,11 +64,21 @@
   let paletteOpen = $state(false);
   let toast = $state<ToastMessage | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let lastActivity = Date.now();
   let unlistenClose: (() => void) | null = null;
   let narrow = $state(false);
   let detailOpen = $state(false);
   let generatorTarget = $state("");
+
+  // Invalide les réponses asynchrones après un verrouillage ou un démontage.
+  let sessionId = $state(0);
+  let pageActive = true;
+  let locking = $state(false);
+  let refreshRequest = 0;
+  let searchRequest = 0;
+  let auditRequest = 0;
+  let detailsRequest = 0;
 
   // Création / renommage inline d'un dossier dans la barre latérale.
   let creatingGroup = $state(false);
@@ -97,6 +114,22 @@
   const eyebrow = $derived(view === "vault" ? "Coffre personnel" : "Outils");
   const selectedGroupInfo = $derived(
     groups.find((group) => group.path === selectedGroup) ?? null,
+  );
+  const auditReport = $derived(
+    auditState.status === "ready" ? auditState.report : null,
+  );
+  const searchResults = $derived(
+    searchState.status === "ready" && searchState.query === query.trim()
+      ? searchState.results
+      : null,
+  );
+  const searchReady = $derived(
+    query.trim().length > 0 && searchResults !== null,
+  );
+  const searchFailed = $derived(
+    query.trim().length > 0 &&
+      searchState.status === "error" &&
+      searchState.query === query.trim(),
   );
 
   const reviewMap = $derived.by(() => {
@@ -143,7 +176,7 @@
   );
 
   const filteredEntries = $derived.by(() => {
-    let list = entries;
+    let list = query.trim() ? (searchResults ?? []) : entries;
     if (selectedGroup !== null) {
       list = list.filter(
         (entry) =>
@@ -172,7 +205,11 @@
   const listSummary = $derived.by(() => {
     const count = filteredEntries.length;
     const plural = count > 1 ? "entrées" : "entrée";
-    if (query.trim()) return `${count} résultat${count > 1 ? "s" : ""} pour « ${query} »`;
+    if (query.trim()) {
+      if (searchFailed) return "Recherche indisponible";
+      if (!searchReady) return "Recherche en cours…";
+      return `${count} résultat${count > 1 ? "s" : ""} pour « ${query.trim()} »`;
+    }
     if (filter === "favorites" && selectedGroup === null) {
       return `${count} favori${count > 1 ? "s" : ""}`;
     }
@@ -187,10 +224,28 @@
 
   const emptyState = $derived.by(() => {
     if (query.trim()) {
+      if (searchFailed) {
+        return {
+          icon: "error",
+          title: "Recherche indisponible",
+          text: searchState.status === "error" ? searchState.message : "",
+          label: "Réessayer",
+          action: "retry-search" as const,
+        };
+      }
+      if (!searchReady) {
+        return {
+          icon: "search",
+          title: "Recherche en cours…",
+          text: `Recherche de « ${query.trim()} » dans le coffre.`,
+          label: "Annuler",
+          action: "clear-search" as const,
+        };
+      }
       return {
         icon: "search_off",
         title: "Aucun résultat",
-        text: `Rien ne correspond à « ${query} » dans cette vue. Essayez un autre nom, domaine ou identifiant.`,
+        text: `Rien ne correspond à « ${query.trim()} » dans cette vue. Essayez un autre nom, domaine ou identifiant.`,
         label: "Effacer la recherche",
         action: "clear-search" as const,
       };
@@ -214,13 +269,40 @@
       };
     }
     if (filter === "review" && selectedGroup === null) {
-      return {
-        icon: "verified_user",
-        title: "Tout est en ordre",
-        text: "Aucun mot de passe faible ou réutilisé dans ce coffre.",
-        label: "Voir toutes les entrées",
-        action: "show-all" as const,
-      };
+      switch (auditState.status) {
+        case "idle":
+          return {
+            icon: "shield",
+            title: "Analyse à lancer",
+            text: "Analysez localement les mots de passe de ce coffre.",
+            label: "Lancer l’analyse",
+            action: "retry-audit" as const,
+          };
+        case "loading":
+          return {
+            icon: "shield",
+            title: "Analyse en cours…",
+            text: "Les mots de passe sont analysés localement.",
+            label: "Voir toutes les entrées",
+            action: "show-all" as const,
+          };
+        case "error":
+          return {
+            icon: "error",
+            title: "Analyse impossible",
+            text: auditState.message,
+            label: "Réessayer",
+            action: "retry-audit" as const,
+          };
+        case "ready":
+          return {
+            icon: "verified_user",
+            title: "Tout est en ordre",
+            text: "Aucun mot de passe faible ou réutilisé dans ce coffre.",
+            label: "Voir toutes les entrées",
+            action: "show-all" as const,
+          };
+      }
     }
     if (filter === "recent" && selectedGroup === null) {
       return {
@@ -253,6 +335,10 @@
     error = String(e);
   }
 
+  function sessionIsCurrent(token: number): boolean {
+    return pageActive && token === sessionId;
+  }
+
   function showToast(
     message: string,
     options: { icon?: string; error?: boolean } = {},
@@ -262,31 +348,107 @@
     toastTimer = setTimeout(() => (toast = null), 3600);
   }
 
-  async function refresh() {
+  async function loadAudit(token = sessionId) {
+    const request = ++auditRequest;
+    if (!sessionIsCurrent(token)) return;
+    auditState = { status: "loading" };
     try {
-      entries = query ? await api.entriesSearch(query) : await api.entriesList();
-      groups = await api.groupsList();
-      status = await api.vaultStatus();
-      try {
-        auditReport = await api.vaultAudit();
-      } catch {
-        auditReport = null;
-      }
-      if (selected && !entries.some((entry) => entry.uuid === selected)) {
-        selected = null;
-        details = null;
-      }
+      const report = await api.vaultAudit();
+      if (!sessionIsCurrent(token) || request !== auditRequest) return;
+      auditState = { status: "ready", report };
     } catch (e) {
+      if (!sessionIsCurrent(token) || request !== auditRequest) return;
+      auditState = { status: "error", message: String(e) };
+    }
+  }
+
+  async function runSearch(token = sessionId) {
+    const normalizedQuery = query.trim();
+    const request = ++searchRequest;
+    if (!normalizedQuery) {
+      searchState = { status: "idle" };
+      return;
+    }
+    if (!sessionIsCurrent(token)) return;
+    searchState = { status: "loading", query: normalizedQuery };
+    try {
+      const results = await api.entriesSearch(normalizedQuery);
+      if (
+        !sessionIsCurrent(token) ||
+        request !== searchRequest ||
+        query.trim() !== normalizedQuery
+      ) {
+        return;
+      }
+      searchState = { status: "ready", query: normalizedQuery, results };
+    } catch (e) {
+      if (
+        !sessionIsCurrent(token) ||
+        request !== searchRequest ||
+        query.trim() !== normalizedQuery
+      ) {
+        return;
+      }
+      searchState = {
+        status: "error",
+        query: normalizedQuery,
+        message: String(e),
+      };
       setError(e);
     }
   }
 
+  async function refresh() {
+    const token = sessionId;
+    const request = ++refreshRequest;
+    try {
+      const [nextEntries, nextGroups, nextStatus] = await Promise.all([
+        api.entriesList(),
+        api.groupsList(),
+        api.vaultStatus(),
+      ]);
+      if (!sessionIsCurrent(token) || request !== refreshRequest) return;
+      entries = nextEntries;
+      groups = nextGroups;
+      status = nextStatus;
+      if (selected && !entries.some((entry) => entry.uuid === selected)) {
+        selected = null;
+        details = null;
+      }
+      if (!query.trim()) {
+        searchRequest += 1;
+        searchState = { status: "idle" };
+      }
+      await Promise.all([
+        loadAudit(token),
+        query.trim() ? runSearch(token) : Promise.resolve(),
+      ]);
+    } catch (e) {
+      if (sessionIsCurrent(token) && request === refreshRequest) setError(e);
+    }
+  }
+
   async function loadDetails(uuid: string) {
+    const token = sessionId;
+    const request = ++detailsRequest;
     try {
       const loaded = await api.entryGet(uuid);
-      if (selected === uuid) details = loaded;
+      if (
+        !sessionIsCurrent(token) ||
+        request !== detailsRequest ||
+        selected !== uuid
+      ) {
+        return;
+      }
+      details = loaded;
     } catch (e) {
-      setError(e);
+      if (
+        sessionIsCurrent(token) &&
+        request === detailsRequest &&
+        selected === uuid
+      ) {
+        setError(e);
+      }
     }
   }
 
@@ -304,7 +466,9 @@
 
   // Sélection automatique de la première entrée visible (comme le prototype).
   $effect(() => {
-    if (!unlocked) return;
+    if (!unlocked || locking) return;
+    // Ne pas effacer la sélection pendant le debounce ou une recherche active.
+    if (query.trim() && !searchReady && !searchFailed) return;
     const list = filteredEntries;
     if (list.length === 0) {
       if (selected !== null || details !== null) {
@@ -326,18 +490,26 @@
   }
 
   onMount(async () => {
+    const token = ++sessionId;
     try {
-      settings = await api.settingsGet();
+      const nextSettings = await api.settingsGet();
+      if (!sessionIsCurrent(token)) return;
+      settings = nextSettings;
       setClipboardClearSeconds(settings.clipboard_clear_seconds);
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
-    const s = await api.vaultStatus();
-    if (s) {
-      status = s;
-      unlocked = true;
-      lastActivity = Date.now();
-      await refresh();
+    try {
+      const currentStatus = await api.vaultStatus();
+      if (!sessionIsCurrent(token)) return;
+      if (currentStatus) {
+        status = currentStatus;
+        unlocked = true;
+        lastActivity = Date.now();
+        await refresh();
+      }
+    } catch (e) {
+      if (sessionIsCurrent(token)) setError(e);
     }
   });
 
@@ -371,7 +543,7 @@
     const windowListener = (async () => {
       try {
         const appWindow = getCurrentWindow();
-        unlistenClose = await appWindow.onCloseRequested(async (event) => {
+        const unlisten = await appWindow.onCloseRequested(async (event) => {
           if (!unlocked || !status?.dirty) return;
           if (
             confirm(
@@ -386,6 +558,11 @@
             event.preventDefault();
           }
         });
+        if (!pageActive) {
+          unlisten();
+          return;
+        }
+        unlistenClose = unlisten;
       } catch {
         // API fenêtre indisponible (tests navigateur).
       }
@@ -403,22 +580,49 @@
       if (toastTimer) clearTimeout(toastTimer);
     };
   });
-  onDestroy(() => unlistenClose?.());
-
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  onDestroy(() => {
+    pageActive = false;
+    sessionId += 1;
+    refreshRequest += 1;
+    searchRequest += 1;
+    auditRequest += 1;
+    detailsRequest += 1;
+    if (searchTimer) clearTimeout(searchTimer);
+    if (toastTimer) clearTimeout(toastTimer);
+    searchTimer = null;
+    toastTimer = null;
+    unlistenClose?.();
+    unlistenClose = null;
+  });
 
   function onSearchInput() {
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(async () => {
+    const normalizedQuery = query.trim();
+    searchRequest += 1;
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    if (!normalizedQuery) {
+      searchState = { status: "idle" };
+      return;
+    }
+    // Invalide immédiatement les anciens résultats pendant le debounce.
+    searchState = { status: "loading", query: normalizedQuery };
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
       view = "vault";
-      await refresh();
+      void runSearch();
     }, 200);
   }
 
-  async function clearSearch() {
+  function clearSearch() {
     query = "";
-    if (searchTimer) clearTimeout(searchTimer);
-    await refresh();
+    searchRequest += 1;
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    searchState = { status: "idle" };
   }
 
   async function setFilter(next: Filter) {
@@ -427,10 +631,7 @@
     selectedGroup = null;
     detailOpen = false;
     paletteOpen = false;
-    if (query) {
-      query = "";
-      await refresh();
-    }
+    if (query) clearSearch();
   }
 
   function setView(next: View) {
@@ -465,12 +666,15 @@
     const name = newGroupName.trim();
     if (!name) return;
     const path = selectedGroup ? `${selectedGroup}/${name}` : name;
+    const token = sessionId;
     try {
       await api.groupCreate(path);
+      if (!sessionIsCurrent(token)) return;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       selectGroup(path);
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
@@ -485,8 +689,10 @@
     const name = renamingName.trim();
     renamingPath = null;
     if (!name || name === path.split("/").pop()) return;
+    const token = sessionId;
     try {
       await api.groupRename(path, name);
+      if (!sessionIsCurrent(token)) return;
       const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
       const newPath = parent ? `${parent}/${name}` : name;
       if (selectedGroup === path || selectedGroup?.startsWith(path + "/")) {
@@ -494,7 +700,7 @@
       }
       await refresh();
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
@@ -511,8 +717,10 @@
     ) {
       return;
     }
+    const token = sessionId;
     try {
       await api.groupDelete(group.path);
+      if (!sessionIsCurrent(token)) return;
       if (
         selectedGroup === group.path ||
         selectedGroup?.startsWith(group.path + "/")
@@ -521,7 +729,7 @@
       }
       await refresh();
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
@@ -539,50 +747,59 @@
     const uuid = event.dataTransfer?.getData("text/plain");
     dropTarget = null;
     if (!uuid) return;
+    const token = sessionId;
     try {
       await api.entryMove(uuid, path);
+      if (!sessionIsCurrent(token)) return;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       if (uuid === selected) await loadDetails(uuid);
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
   async function saveVault(): Promise<boolean> {
+    const token = sessionId;
     try {
-      status = await api.vaultSave();
+      const nextStatus = await api.vaultSave();
+      if (!sessionIsCurrent(token)) return false;
+      status = nextStatus;
       showToast("Coffre enregistré", { icon: "check_circle" });
       return true;
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
       return false;
     }
   }
 
   async function createBackupQuick() {
+    const token = sessionId;
     try {
       const created = await api.vaultBackupCreate();
+      if (!sessionIsCurrent(token)) return;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       showToast(`Sauvegarde créée : ${created.name}`, { icon: "backup" });
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
-  async function lockNow() {
-    if (settings.clear_clipboard_on_lock) {
-      await clearClipboardNow();
-    }
-    try {
-      await api.vaultLock();
-    } catch (e) {
-      setError(e);
-      return;
-    }
-    unlocked = false;
+  function purgeSessionState() {
+    if (searchTimer) clearTimeout(searchTimer);
+    if (toastTimer) clearTimeout(toastTimer);
+    searchTimer = null;
+    toastTimer = null;
+    refreshRequest += 1;
+    searchRequest += 1;
+    auditRequest += 1;
+    detailsRequest += 1;
+
     entries = [];
+    searchState = { status: "idle" };
     groups = [];
-    auditReport = null;
+    auditState = { status: "idle" };
     selectedGroup = null;
     selected = null;
     details = null;
@@ -592,10 +809,50 @@
     view = "vault";
     paletteOpen = false;
     detailOpen = false;
+    editor = null;
+    generatorTarget = "";
+    creatingGroup = false;
+    creatingDepth = 0;
+    newGroupName = "";
+    renamingPath = null;
+    renamingName = "";
+    dropTarget = null;
+    toast = null;
+    error = "";
+  }
+
+  async function lockNow() {
+    if (!unlocked || locking) return;
+    locking = true;
+    // Invalide immédiatement les lectures pendant la transition vers Tauri.
+    const token = ++sessionId;
+    try {
+      if (settings.clear_clipboard_on_lock) {
+        await clearClipboardNow();
+      }
+      await api.vaultLock();
+      if (!sessionIsCurrent(token)) return;
+      purgeSessionState();
+      unlocked = false;
+      lastActivity = Date.now();
+    } catch (e) {
+      if (sessionIsCurrent(token)) setError(e);
+    } finally {
+      locking = false;
+    }
   }
 
   async function lockWithGuard() {
-    if (!unlocked) return;
+    if (!unlocked || locking) return;
+    const token = sessionId;
+    if (
+      editor &&
+      !confirm(
+        "Le brouillon de l’éditeur n’est pas enregistré.\nL’abandonner et verrouiller le coffre ?",
+      )
+    ) {
+      return;
+    }
     if (status?.dirty) {
       if (
         confirm(
@@ -609,14 +866,18 @@
         return;
       }
     }
+    if (!sessionIsCurrent(token)) return;
     await lockNow();
   }
 
   async function autoLock() {
-    if (!unlocked) return;
+    if (!unlocked || locking) return;
+    const token = sessionId;
     if (status?.dirty) {
       if (!(await saveVault())) return;
     }
+    if (!sessionIsCurrent(token)) return;
+    // Pas de dialogue pendant l’auto-verrouillage : les brouillons sont purgés.
     await lockNow();
   }
 
@@ -627,15 +888,10 @@
   }
 
   async function onVaultChanged() {
+    const token = sessionId;
     await refresh();
-    if (selected) {
-      try {
-        details = await api.entryGet(selected);
-      } catch {
-        selected = null;
-        details = null;
-      }
-    }
+    if (!sessionIsCurrent(token)) return;
+    if (selected) await loadDetails(selected);
   }
 
   function openNew(group?: string) {
@@ -664,18 +920,26 @@
   }
 
   async function onEditorSave(group: string, draft: EntryDraft) {
+    const token = sessionId;
     if (editor?.mode === "new") {
       const uuid = await api.entryAdd(group, draft);
+      if (!sessionIsCurrent(token)) return;
       editor = null;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       await selectEntry(uuid);
     } else if (editor?.mode === "edit") {
       const uuid = editor.uuid;
       const previousGroup = editor.group;
       await api.entryUpdate(uuid, draft);
-      if (group !== previousGroup) await api.entryMove(uuid, group);
+      if (!sessionIsCurrent(token)) return;
+      if (group !== previousGroup) {
+        await api.entryMove(uuid, group);
+        if (!sessionIsCurrent(token)) return;
+      }
       editor = null;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       await selectEntry(uuid);
     }
   }
@@ -683,6 +947,7 @@
   async function toggleFavorite() {
     if (!details) return;
     const current = details;
+    const token = sessionId;
     try {
       await api.entryUpdate(current.info.uuid, {
         title: current.info.title,
@@ -695,16 +960,19 @@
         otp: current.otp,
         favorite: !current.info.favorite,
       });
+      if (!sessionIsCurrent(token)) return;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       await loadDetails(current.info.uuid);
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
   async function duplicateEntry() {
     if (!details) return;
     const current = details;
+    const token = sessionId;
     try {
       const uuid = await api.entryAdd(current.info.group, {
         title: `${current.info.title} (copie)`,
@@ -717,11 +985,14 @@
         otp: current.otp,
         favorite: current.info.favorite,
       });
+      if (!sessionIsCurrent(token)) return;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       await selectEntry(uuid);
+      if (!sessionIsCurrent(token)) return;
       showToast("Entrée dupliquée", { icon: "content_copy" });
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
@@ -734,56 +1005,71 @@
     ) {
       return;
     }
+    const token = sessionId;
+    const uuid = details.info.uuid;
     try {
-      const uuid = details.info.uuid;
-      details = await api.entryRestoreHistory(uuid, index);
+      const restored = await api.entryRestoreHistory(uuid, index);
+      if (!sessionIsCurrent(token) || selected !== uuid) return;
+      details = restored;
       await refresh();
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
   async function addAttachment() {
     if (!details) return;
+    const token = sessionId;
+    const uuid = details.info.uuid;
     const source = await openDialog({
       title: "Choisir une pièce jointe",
       multiple: false,
     });
     if (typeof source !== "string") return;
+    if (!sessionIsCurrent(token) || selected !== uuid) return;
     const name = source.split(/[\\/]/).pop() || "piece-jointe";
     try {
-      const uuid = details.info.uuid;
-      details = await api.entryAttachmentAdd(uuid, name, source);
+      const updated = await api.entryAttachmentAdd(uuid, name, source);
+      if (!sessionIsCurrent(token) || selected !== uuid) return;
+      details = updated;
       await refresh();
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
   async function exportAttachment(name: string) {
     if (!details) return;
+    const token = sessionId;
+    const uuid = details.info.uuid;
     const target = await saveDialog({
       title: "Exporter la pièce jointe",
       defaultPath: name,
     });
     if (typeof target !== "string") return;
+    if (!sessionIsCurrent(token) || selected !== uuid) return;
     try {
-      await api.entryAttachmentExport(details.info.uuid, name, target);
+      await api.entryAttachmentExport(uuid, name, target);
+      if (!sessionIsCurrent(token)) return;
       showToast("Pièce jointe exportée", { icon: "download" });
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
   async function removeAttachment(name: string) {
     if (!details) return;
+    const token = sessionId;
+    const uuid = details.info.uuid;
     if (!confirm(`Supprimer la pièce jointe « ${name} » ?`)) return;
+    if (!sessionIsCurrent(token) || selected !== uuid) return;
     try {
-      const uuid = details.info.uuid;
-      details = await api.entryAttachmentRemove(uuid, name);
+      const updated = await api.entryAttachmentRemove(uuid, name);
+      if (!sessionIsCurrent(token) || selected !== uuid) return;
+      details = updated;
       await refresh();
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
@@ -791,15 +1077,18 @@
     if (!details) return;
     const current = details;
     if (!confirm(`Supprimer « ${current.info.title} » ?`)) return;
+    const token = sessionId;
     try {
       await api.entryDelete(current.info.uuid);
+      if (!sessionIsCurrent(token)) return;
       selected = null;
       details = null;
       detailOpen = false;
       await refresh();
+      if (!sessionIsCurrent(token)) return;
       showToast("Entrée supprimée", { icon: "delete" });
     } catch (e) {
-      setError(e);
+      if (sessionIsCurrent(token)) setError(e);
     }
   }
 
@@ -810,7 +1099,9 @@
   }
 
   async function onGeneratorApplied(uuid: string) {
+    const token = sessionId;
     await refresh();
+    if (!sessionIsCurrent(token)) return;
     if (selected === uuid) await loadDetails(uuid);
   }
 
@@ -818,11 +1109,38 @@
     void setFilter(next);
   }
 
+  function emptyActionIcon(action: string): string {
+    switch (action) {
+      case "add":
+        return "add";
+      case "clear-search":
+        return "close";
+      case "retry-search":
+      case "retry-audit":
+        return "refresh";
+      default:
+        return "grid_view";
+    }
+  }
+
   async function onEmptyAction() {
-    const action = emptyState.action;
-    if (action === "add") openNew();
-    else if (action === "clear-search") await clearSearch();
-    else await setFilter("all");
+    switch (emptyState.action) {
+      case "add":
+        openNew();
+        break;
+      case "clear-search":
+        clearSearch();
+        break;
+      case "retry-search":
+        await runSearch();
+        break;
+      case "retry-audit":
+        await loadAudit();
+        break;
+      case "show-all":
+        await setFilter("all");
+        break;
+    }
   }
 
   async function paletteAction(id: string) {
@@ -846,10 +1164,7 @@
     view = "vault";
     filter = "all";
     selectedGroup = null;
-    if (query) {
-      query = "";
-      await refresh();
-    }
+    if (query) clearSearch();
     await selectEntry(uuid);
   }
 
@@ -875,6 +1190,7 @@
 {#if !unlocked}
   <LockScreen
     onUnlocked={async () => {
+      sessionId += 1;
       unlocked = true;
       error = "";
       lastActivity = Date.now();
@@ -1349,11 +1665,7 @@
                       onclick={onEmptyAction}
                     >
                       <Icon
-                        name={emptyState.action === "add"
-                          ? "add"
-                          : emptyState.action === "clear-search"
-                            ? "close"
-                            : "grid_view"}
+                        name={emptyActionIcon(emptyState.action)}
                         class="icon--sm"
                       />{emptyState.label}
                     </button>
@@ -1434,16 +1746,12 @@
           <SettingsView
             {settings}
             vaultStatus={status}
-            {auditReport}
+            {auditState}
             onsettingsupdated={onSettingsUpdated}
             onvaultchanged={onVaultChanged}
             onlocknow={() => void lockWithGuard()}
-            onviewreview={() => {
-              filter = "review";
-              selectedGroup = null;
-              view = "vault";
-              void refresh();
-            }}
+            onauditretry={() => void loadAudit()}
+            onviewreview={() => void setFilter("review")}
           />
         {/if}
       </main>

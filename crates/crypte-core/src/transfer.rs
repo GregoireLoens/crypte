@@ -81,9 +81,37 @@ pub fn export_json(vault: &Vault) -> Result<String> {
     serde_json::to_string_pretty(&entries).map_err(json_error)
 }
 
-/// Sérialise le coffre en CSV (colonnes standards KeePassXC + tags/OTP).
-pub fn export_csv(vault: &Vault) -> Result<String> {
-    let entries = collect_export(vault)?;
+/// Encode les tags sans changer le format des cas simples (`dev;pro`).
+/// Une cellule JSON est utilisée uniquement lorsque le format historique serait
+/// ambigu (séparateur, guillemet ou crochet dans un tag).
+fn encode_tags(tags: &[String]) -> Result<String> {
+    let needs_json = tags.iter().any(|tag| {
+        tag.chars()
+            .any(|c| matches!(c, ';' | ',' | '[' | ']' | '"'))
+    });
+    if needs_json {
+        serde_json::to_string(tags).map_err(json_error)
+    } else {
+        Ok(tags.join(";"))
+    }
+}
+
+/// Lit aussi bien les cellules JSON produites par Crypte que les anciens
+/// exports où les tags étaient séparés par `;` ou `,`.
+fn decode_tags(raw: &str) -> Vec<String> {
+    if raw.starts_with('[') {
+        if let Ok(tags) = serde_json::from_str::<Vec<String>>(raw) {
+            return tags;
+        }
+    }
+    raw.split([';', ','])
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn serialize_csv(entries: &[ExportEntry]) -> Result<Vec<u8>> {
     let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
     writer
         .write_record([
@@ -91,20 +119,27 @@ pub fn export_csv(vault: &Vault) -> Result<String> {
         ])
         .map_err(json_error)?;
     for entry in entries {
+        let tags = encode_tags(&entry.tags)?;
         writer
             .write_record([
-                entry.group,
-                entry.title,
-                entry.username.unwrap_or_default(),
-                entry.password.unwrap_or_default(),
-                entry.url.unwrap_or_default(),
-                entry.notes.unwrap_or_default(),
-                entry.tags.join(";"),
-                entry.otp.unwrap_or_default(),
+                entry.group.as_str(),
+                entry.title.as_str(),
+                entry.username.as_deref().unwrap_or_default(),
+                entry.password.as_deref().unwrap_or_default(),
+                entry.url.as_deref().unwrap_or_default(),
+                entry.notes.as_deref().unwrap_or_default(),
+                tags.as_str(),
+                entry.otp.as_deref().unwrap_or_default(),
             ])
             .map_err(json_error)?;
     }
-    let bytes = writer.into_inner().map_err(|e| json_error(e.error()))?;
+    writer.into_inner().map_err(|e| json_error(e.error()))
+}
+
+/// Sérialise le coffre en CSV (colonnes standards KeePassXC + tags/OTP).
+pub fn export_csv(vault: &Vault) -> Result<String> {
+    let entries = collect_export(vault)?;
+    let bytes = serialize_csv(&entries)?;
     String::from_utf8(bytes).map_err(json_error)
 }
 
@@ -204,7 +239,7 @@ fn header_index(headers: &csv::StringRecord, aliases: &[&str]) -> Option<usize> 
 pub fn import_csv(vault: &mut Vault, content: &str) -> Result<ImportReport> {
     let mut reader = csv::ReaderBuilder::new()
         .flexible(true)
-        .trim(csv::Trim::All)
+        .trim(csv::Trim::None)
         .from_reader(content.as_bytes());
     let headers = reader.headers().map_err(json_error)?.clone();
 
@@ -224,10 +259,11 @@ pub fn import_csv(vault: &mut Vault, content: &str) -> Result<ImportReport> {
         ));
     };
 
+    // Les espaces sont des données, notamment dans les mots de passe et les
+    // notes. Seuls les noms de colonnes sont normalisés dans header_index.
     let get = |record: &csv::StringRecord, index: Option<usize>| -> Option<String> {
         index
             .and_then(|i| record.get(i))
-            .map(str::trim)
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     };
@@ -244,13 +280,7 @@ pub fn import_csv(vault: &mut Vault, content: &str) -> Result<ImportReport> {
         };
         let title = get(&record, Some(title_i)).unwrap_or_default();
         let tags = get(&record, tags_i)
-            .map(|raw| {
-                raw.split([';', ','])
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
+            .map(|raw| decode_tags(&raw))
             .unwrap_or_default();
         entries.push(ExportEntry {
             group: get(&record, group_i).unwrap_or_default(),
@@ -324,27 +354,7 @@ pub fn write_export_json(vault: &Vault, path: impl AsRef<Path>) -> Result<usize>
 pub fn write_export_csv(vault: &Vault, path: impl AsRef<Path>) -> Result<usize> {
     let entries = collect_export(vault)?;
     let count = entries.len();
-    let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
-    writer
-        .write_record([
-            "Group", "Title", "Username", "Password", "URL", "Notes", "Tags", "OTP",
-        ])
-        .map_err(json_error)?;
-    for entry in entries {
-        writer
-            .write_record([
-                entry.group,
-                entry.title,
-                entry.username.unwrap_or_default(),
-                entry.password.unwrap_or_default(),
-                entry.url.unwrap_or_default(),
-                entry.notes.unwrap_or_default(),
-                entry.tags.join(";"),
-                entry.otp.unwrap_or_default(),
-            ])
-            .map_err(json_error)?;
-    }
-    let bytes = writer.into_inner().map_err(|e| json_error(e.error()))?;
+    let bytes = serialize_csv(&entries)?;
     write_private_file(path, &bytes)?;
     Ok(count)
 }

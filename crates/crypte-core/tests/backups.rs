@@ -259,3 +259,43 @@ fn rolling_backup_restore_also_creates_safety_snapshot() {
     let safety = Vault::open(path.with_file_name(&snapshots[0].name), pw("master-pw")).unwrap();
     assert_eq!(titles(&safety), ["V2"]);
 }
+
+#[test]
+fn snapshot_names_reject_invalid_unicode_and_calendar_dates_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coffre.kdbx");
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    vault.add_entry("", title_draft("Entrée")).unwrap();
+    vault.save().unwrap();
+
+    let valid_leap_day = "coffre.kdbx.2024-02-29-000000.bak";
+    fs::write(path.with_file_name(valid_leap_day), b"contenu factice").unwrap();
+    let invalid_names = [
+        // L'index 17 tombe au milieu du caractère UTF-8 « é ».
+        "coffre.kdbx.2026-12-20-12000é.bak",
+        "coffre.kdbx.2026-02-29-000000.bak",
+        "coffre.kdbx.2026-04-31-000000.bak",
+        "coffre.kdbx.2026-02-30-000000.bak",
+    ];
+    for name in invalid_names {
+        fs::write(path.with_file_name(name), b"contenu factice").unwrap();
+    }
+
+    let listed = vault.list_backups();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, valid_leap_day);
+
+    for name in invalid_names {
+        assert!(
+            matches!(
+                vault.restore_backup_file(name),
+                Err(Error::InvalidBackup(_))
+            ),
+            "restauration acceptée pour {name:?}"
+        );
+        assert!(
+            matches!(vault.delete_backup_file(name), Err(Error::InvalidBackup(_))),
+            "suppression acceptée pour {name:?}"
+        );
+    }
+}

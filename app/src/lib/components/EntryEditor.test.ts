@@ -1,8 +1,29 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import EntryEditor from "./EntryEditor.svelte";
 
+const api = vi.hoisted(() => ({ generatePassword: vi.fn() }));
+const clipboard = vi.hoisted(() => ({ copyWithAutoClear: vi.fn() }));
+
+vi.mock("$lib/api", () => api);
+vi.mock("$lib/clipboard", () => clipboard);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("EntryEditor", () => {
+  beforeEach(() => {
+    api.generatePassword.mockReset().mockResolvedValue("Gen3rated-Passw0rd!");
+    clipboard.copyWithAutoClear.mockReset().mockResolvedValue(undefined);
+  });
+
   it("émet un draft complet avec tags, champs personnalisés, OTP et favori", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
@@ -86,5 +107,34 @@ describe("EntryEditor", () => {
     await fireEvent.submit(container.querySelector("form")!);
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent(/titre est requis/i);
+  });
+
+  it("ignore une génération résolue après une plus récente", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    api.generatePassword
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    render(EntryEditor, {
+      props: {
+        title: "Nouvelle entrée",
+        initial: { title: "GitHub" },
+        onSave: vi.fn(),
+        onClose: vi.fn(),
+      },
+    });
+    await fireEvent.click(screen.getByTitle("Générateur de mots de passe"));
+    const generate = screen.getByRole("button", { name: "Générer" });
+    await fireEvent.click(generate);
+    await waitFor(() => expect(api.generatePassword).toHaveBeenCalledTimes(1));
+    await fireEvent.click(generate);
+    await waitFor(() => expect(api.generatePassword).toHaveBeenCalledTimes(2));
+
+    second.resolve("Nouveau-secret");
+    expect(await screen.findByText("Nouveau-secret")).toBeInTheDocument();
+    first.resolve("Ancien-secret");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText("Nouveau-secret")).toBeInTheDocument();
+    expect(screen.queryByText("Ancien-secret")).not.toBeInTheDocument();
   });
 });

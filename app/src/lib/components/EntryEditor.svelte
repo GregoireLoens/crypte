@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { CustomField, EntryDraft, PasswordOptions } from "$lib/types";
   import { generatePassword } from "$lib/api";
   import { copyWithAutoClear } from "$lib/clipboard";
@@ -58,6 +58,13 @@
     avoid_ambiguous: true,
   });
   let generated = $state("");
+  let destroyed = false;
+  let generation = 0;
+
+  onDestroy(() => {
+    destroyed = true;
+    generation += 1;
+  });
 
   onMount(() => {
     const el = dialogEl;
@@ -88,21 +95,26 @@
   }
 
   async function gen() {
+    const request = ++generation;
     try {
-      generated = await generatePassword(options);
+      const password = await generatePassword(options);
+      if (destroyed || request !== generation) return;
+      generated = password;
       error = "";
     } catch (e) {
-      error = String(e);
+      if (!destroyed && request === generation) error = String(e);
     }
   }
 
   function useGenerated() {
+    if (destroyed) return;
     draft.password = generated;
     showGen = false;
   }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (destroyed) return;
     if (!draft.title?.trim()) {
       error = "Le titre est requis.";
       return;
@@ -129,9 +141,9 @@
         favorite,
       });
     } catch (e) {
-      error = String(e);
+      if (!destroyed) error = String(e);
     } finally {
-      busy = false;
+      if (!destroyed) busy = false;
     }
   }
 </script>

@@ -132,3 +132,9 @@ export interface AuditReport {
   old: AuditEntry[];
   without_totp: number;
 }
+
+export type AuditState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ready"; report: AuditReport }
+  | { status: "error"; message: string };

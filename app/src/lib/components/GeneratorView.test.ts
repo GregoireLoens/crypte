@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import GeneratorView from "./GeneratorView.svelte";
-import type { EntryInfo } from "$lib/types";
+import type { EntryDetails, EntryInfo } from "$lib/types";
 
 const api = vi.hoisted(() => ({
   generatePassword: vi.fn(),
@@ -16,6 +16,16 @@ const clipboard = vi.hoisted(() => ({
 
 vi.mock("$lib/api", () => api);
 vi.mock("$lib/clipboard", () => clipboard);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 const entries: EntryInfo[] = [
   {
@@ -109,6 +119,66 @@ describe("GeneratorView", () => {
       notes: "note",
     });
     expect(onapplied).toHaveBeenCalledWith("u1");
+  });
+
+  it("ignore une génération résolue après une plus récente", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    api.generatePassword
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { container } = render(GeneratorView, {
+      props: { entries, onnotify: vi.fn(), onapplied: vi.fn() },
+    });
+    await waitFor(() => expect(api.generatePassword).toHaveBeenCalledTimes(1));
+    await fireEvent.click(screen.getByRole("button", { name: /Régénérer/ }));
+    await waitFor(() => expect(api.generatePassword).toHaveBeenCalledTimes(2));
+
+    second.resolve("Nouveau-secret");
+    await waitFor(() =>
+      expect(container.querySelector(".gen-value")).toHaveTextContent(
+        "Nouveau-secret",
+      ),
+    );
+    first.resolve("Ancien-secret");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(container.querySelector(".gen-value")).toHaveTextContent(
+      "Nouveau-secret",
+    );
+    expect(container.querySelector(".gen-value")).not.toHaveTextContent(
+      "Ancien-secret",
+    );
+  });
+
+  it("n’applique pas un secret après destruction pendant entryGet", async () => {
+    const pending = deferred<EntryDetails>();
+    api.entryGet.mockReturnValueOnce(pending.promise);
+    const onapplied = vi.fn();
+    const onnotify = vi.fn();
+    const view = render(GeneratorView, {
+      props: { entries, onnotify, onapplied },
+    });
+    await waitFor(() => expect(api.generatePassword).toHaveBeenCalled());
+    await fireEvent.change(screen.getByLabelText(/Entrée à mettre à jour/i), {
+      target: { value: "u1" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: /Appliquer/ }));
+    await waitFor(() => expect(api.entryGet).toHaveBeenCalled());
+
+    view.unmount();
+    pending.resolve({
+      info: entries[0],
+      password: "ancien",
+      notes: "note",
+      custom_fields: [],
+      otp: null,
+      attachments: [],
+      history: [],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.entryUpdate).not.toHaveBeenCalled();
+    expect(onapplied).not.toHaveBeenCalled();
+    expect(onnotify).not.toHaveBeenCalled();
   });
 
   it("préremplit l'entrée cible via initialTarget", async () => {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import SettingsView from "./SettingsView.svelte";
-import type { AuditReport, Settings, VaultStatus } from "$lib/types";
+import type { AuditReport, AuditState, Settings, VaultStatus } from "$lib/types";
 
 const api = vi.hoisted(() => ({
   settingsUpdate: vi.fn(),
@@ -49,23 +49,35 @@ const emptyReport: AuditReport = {
   without_totp: 0,
 };
 
-function renderView(overrides: Partial<Settings> = {}) {
+function renderView(
+  overrides: Partial<Settings> = {},
+  auditState: AuditState = { status: "ready", report: emptyReport },
+) {
   const onsettingsupdated = vi.fn();
   const onvaultchanged = vi.fn().mockResolvedValue(undefined);
   const onlocknow = vi.fn();
   const onviewreview = vi.fn();
+  const onauditretry = vi.fn();
   const utils = render(SettingsView, {
     props: {
       settings: { ...defaults, ...overrides },
       vaultStatus: status,
-      auditReport: emptyReport,
+      auditState,
       onsettingsupdated,
       onvaultchanged,
       onlocknow,
       onviewreview,
+      onauditretry,
     },
   });
-  return { ...utils, onsettingsupdated, onvaultchanged, onlocknow, onviewreview };
+  return {
+    ...utils,
+    onsettingsupdated,
+    onvaultchanged,
+    onlocknow,
+    onviewreview,
+    onauditretry,
+  };
 }
 
 describe("SettingsView", () => {
@@ -340,11 +352,12 @@ describe("SettingsView", () => {
       props: {
         settings: defaults,
         vaultStatus: status,
-        auditReport: report,
+        auditState: { status: "ready", report },
         onsettingsupdated: vi.fn(),
         onvaultchanged: vi.fn(),
         onlocknow,
         onviewreview,
+        onauditretry: vi.fn(),
       },
     });
     expect(
@@ -357,6 +370,26 @@ describe("SettingsView", () => {
     );
     expect(onlocknow).toHaveBeenCalled();
     expect(screen.getByText(/Have I Been Pwned/i)).toBeInTheDocument();
+  });
+
+  it("distingue une analyse en cours d’une analyse en erreur", async () => {
+    const loading = renderView({}, { status: "loading" });
+    expect(screen.getByRole("status")).toHaveTextContent(/en cours/i);
+    expect(screen.queryByRole("button", { name: /Voir/i })).not.toBeInTheDocument();
+    loading.unmount();
+
+    const { onauditretry } = renderView(
+      {},
+      { status: "error", message: "coffre illisible" },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Analyse impossible : coffre illisible/,
+    );
+    expect(
+      screen.queryByText(/Analyse locale du coffre en cours/i),
+    ).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole("button", { name: /Réessayer/i }));
+    expect(onauditretry).toHaveBeenCalledOnce();
   });
 
   it("change le thème via les cartes Apparence", async () => {

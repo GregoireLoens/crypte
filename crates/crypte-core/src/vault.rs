@@ -474,8 +474,9 @@ impl Vault {
         let rest = name.strip_prefix(&prefix)?;
         let body = rest.strip_suffix(".bak")?;
         let bytes = body.as_bytes();
-        // 17 caractères : AAAA-MM-JJ-HHMMSS, éventuellement suivis de -N.
-        if bytes.len() < 17 {
+        // 17 octets ASCII : AAAA-MM-JJ-HHMMSS, éventuellement suivis de -N.
+        // Refuser tout Unicode avant split_at évite de couper un caractère.
+        if !body.is_ascii() || bytes.len() < 17 {
             return None;
         }
         let (stamp, extra) = body.split_at(17);
@@ -502,17 +503,24 @@ impl Vault {
             return None;
         }
         let num = |a: usize, b: usize| stamp[a..b].parse::<u32>().ok();
+        let year = num(0, 4)?;
         let month = num(5, 7)?;
         let day = num(8, 10)?;
         let hour = num(11, 13)?;
         let minute = num(13, 15)?;
         let second = num(15, 17)?;
-        if !(1..=12).contains(&month)
-            || !(1..=31).contains(&day)
-            || hour > 23
-            || minute > 59
-            || second > 60
-        {
+        if !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 60 {
+            return None;
+        }
+        let leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let max_day = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap_year => 29,
+            2 => 28,
+            _ => return None,
+        };
+        if day == 0 || day > max_day {
             return None;
         }
         if !extra.is_empty() {

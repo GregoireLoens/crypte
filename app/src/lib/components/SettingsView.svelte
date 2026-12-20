@@ -2,27 +2,42 @@
   import { onMount } from "svelte";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
   import * as api from "$lib/api";
-  import type { AuditReport, BackupInfo, Settings, VaultStatus } from "$lib/types";
+  import type { AuditState, BackupInfo, Settings, VaultStatus } from "$lib/types";
   import { SCHEME_EVENT, currentScheme, setScheme } from "$lib/theme";
   import Icon from "./Icon.svelte";
 
   let {
     settings,
     vaultStatus,
-    auditReport,
+    auditState,
     onsettingsupdated,
     onvaultchanged,
     onlocknow,
     onviewreview,
+    onauditretry,
   }: {
     settings: Settings;
     vaultStatus: VaultStatus | null;
-    auditReport: AuditReport | null;
+    auditState: AuditState;
     onsettingsupdated: (settings: Settings) => void;
     onvaultchanged: () => Promise<void> | void;
     onlocknow: () => void;
     onviewreview: () => void;
+    onauditretry: () => void;
   } = $props();
+
+  const auditDescription = $derived.by(() => {
+    switch (auditState.status) {
+      case "ready":
+        return `${auditState.report.weak.length} faible(s), ${auditState.report.reused.length} mot(s) de passe réutilisé(s), ${auditState.report.old.length} ancien(s).`;
+      case "loading":
+        return "Analyse locale du coffre en cours…";
+      case "error":
+        return `Analyse impossible : ${auditState.message}`;
+      case "idle":
+        return "Analyse locale du coffre pas encore lancée.";
+    }
+  });
 
   let scheme = $state(currentScheme());
   // svelte-ignore state_referenced_locally
@@ -517,8 +532,8 @@
               >Verrouillage automatique</label
             >
             <p class="setting-row__desc">
-              Verrouille le coffre après une période d’inactivité (les
-              modifications en cours sont enregistrées).
+              Verrouille le coffre après une période d’inactivité. Le coffre est
+              sauvegardé si nécessaire ; les brouillons non soumis sont abandonnés.
             </p>
           </div>
           <div class="select-wrap">
@@ -589,19 +604,36 @@
         <div class="setting-row">
           <div class="setting-row__text">
             <span class="setting-row__title">Mots de passe à vérifier</span>
-            <p class="setting-row__desc">
-              {auditReport
-                ? `${auditReport.weak.length} faible(s), ${auditReport.reused.length} mot(s) de passe réutilisé(s), ${auditReport.old.length} ancien(s).`
-                : "Analyse locale du coffre en cours…"}
+            <p
+              class="setting-row__desc"
+              role={auditState.status === "error"
+                ? "alert"
+                : auditState.status === "loading"
+                  ? "status"
+                  : undefined}
+            >
+              {auditDescription}
             </p>
           </div>
-          <button
-            class="btn btn--outlined btn--sm"
-            type="button"
-            onclick={onviewreview}
-          >
-            <Icon name="shield" class="icon--sm" />Voir
-          </button>
+          {#if auditState.status === "ready"}
+            <button
+              class="btn btn--outlined btn--sm"
+              type="button"
+              onclick={onviewreview}
+            >
+              <Icon name="shield" class="icon--sm" />Voir
+            </button>
+          {:else if auditState.status !== "loading"}
+            <button
+              class="btn btn--outlined btn--sm"
+              type="button"
+              onclick={onauditretry}
+            >
+              <Icon name="refresh" class="icon--sm" />{auditState.status === "idle"
+                ? "Analyser"
+                : "Réessayer"}
+            </button>
+          {/if}
         </div>
         <div class="setting-row">
           <div class="setting-row__text">

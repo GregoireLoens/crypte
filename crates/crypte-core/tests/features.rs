@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crypte_core::audit::audit;
 use crypte_core::transfer::{
-    export_csv, export_json, import_csv, import_json, write_export_json, write_private_file,
+    export_csv, export_json, import_csv, import_json, write_export_csv, write_export_json,
+    write_private_file,
 };
 use crypte_core::vault::{Credentials, CustomField, EntryDraft, Vault};
 use crypte_core::Error;
@@ -486,6 +487,62 @@ fn import_export_json_and_csv_roundtrip() {
     assert_eq!(imported.title, "KeePassXC");
     assert_eq!(imported.group, "Internet");
     assert_eq!(imported.username.as_deref(), Some("carol"));
+}
+
+#[test]
+fn csv_roundtrip_preserves_secret_whitespace_and_special_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let password = "  secret avec espaces  ";
+    let notes = "  première ligne\nseconde ligne  ";
+    let tags = vec![
+        "a;b".to_string(),
+        "a,b".to_string(),
+        "[\"littéral\"]".to_string(),
+        "back\\slash".to_string(),
+        "dev".to_string(),
+    ];
+    let mut source = Vault::create(dir.path().join("source.kdbx"), pw("master-pw")).unwrap();
+    source
+        .add_entry(
+            "Internet",
+            EntryDraft {
+                title: "Espaces".into(),
+                password: Some(password.into()),
+                notes: Some(notes.into()),
+                tags: Some(tags.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let csv = export_csv(&source).unwrap();
+    let export_path = dir.path().join("export.csv");
+    assert_eq!(write_export_csv(&source, &export_path).unwrap(), 1);
+    assert_eq!(fs::read_to_string(&export_path).unwrap(), csv);
+
+    let mut imported = Vault::create(dir.path().join("import.kdbx"), pw("master-pw")).unwrap();
+    let report = import_csv(&mut imported, &csv).unwrap();
+    assert_eq!(report.imported, 1);
+    assert!(report.errors.is_empty());
+    let info = imported.entries().pop().unwrap();
+    let details = imported.entry(info.uuid).unwrap();
+    assert_eq!(details.password.as_deref(), Some(password));
+    assert_eq!(details.notes.as_deref(), Some(notes));
+    assert_eq!(details.info.tags, tags);
+
+    // Les anciens CSV et les deux séparateurs historiques restent acceptés,
+    // sans rogner les secrets même lorsqu'ils sont entre guillemets.
+    let legacy = concat!(
+        "Group,Title,Username,Password,URL,Notes,Tags,OTP\n",
+        "\"\",\"Ancien\",\"\",\"  secret  \",\"\",\"  notes  \",\"dev;pro,perso\",\"\"\n"
+    );
+    let mut from_legacy = Vault::create(dir.path().join("legacy.kdbx"), pw("master-pw")).unwrap();
+    assert_eq!(import_csv(&mut from_legacy, legacy).unwrap().imported, 1);
+    let info = from_legacy.entries().pop().unwrap();
+    let details = from_legacy.entry(info.uuid).unwrap();
+    assert_eq!(details.password.as_deref(), Some("  secret  "));
+    assert_eq!(details.notes.as_deref(), Some("  notes  "));
+    assert_eq!(details.info.tags, ["dev", "pro", "perso"]);
 }
 
 #[cfg(unix)]
