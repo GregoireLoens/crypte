@@ -7,8 +7,9 @@ autre document, c'est la procédure de release ci-dessous qui prime.
 ## 1. Le projet en bref
 
 Crypte est un gestionnaire de mots de passe **local-first, zero-knowledge et
-open source** (Apache-2.0). Le coffre est un fichier `.kdbx` standard
-(KeePass 2 / KeePassXC) : pas de compte, pas de serveur, pas de télémétrie.
+à code source disponible** (licence personnalisée MITNC-1.0, voir `LICENSE`).
+Le coffre est un fichier `.kdbx` standard (KeePass 2 / KeePassXC) : pas de
+compte, pas de serveur, pas de télémétrie.
 
 - **Cœur** : Rust, crate `keepass` (lecture/écriture KDBX 4.1), `crates/crypte-core/`
 - **Desktop** : Tauri 2, `app/src-tauri/`

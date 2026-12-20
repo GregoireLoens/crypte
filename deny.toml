@@ -29,13 +29,37 @@ allow = [
     "BSD-3-Clause",
     "BSL-1.0",
     "CC0-1.0",
-    "ISC",
     "MIT",
     "MIT-0",
     "MPL-2.0",
     "Unicode-3.0",
     "Unlicense",
     "Zlib",
+]
+# MITNC-1.0 est une licence propre à Crypte : ne l'autoriser que pour nos
+# deux crates, jamais pour une dépendance tierce qui déclarerait ce même
+# identifiant.
+exceptions = [
+    { crate = "crypte-app", allow = ["LicenseRef-MITNC-1.0"] },
+    { crate = "crypte-core", allow = ["LicenseRef-MITNC-1.0"] },
+]
+
+# Cargo utilise `license-file` pour une licence non standard. cargo-deny ne
+# pouvant pas la déduire du texte, on lui donne l'expression SPDX explicite.
+# Le hash invalide la clarification si LICENSE change : il faudra alors
+# vérifier manuellement le nouveau texte et mettre ce hash à jour.
+[[licenses.clarify]]
+crate = "crypte-app"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [
+    { path = "../../LICENSE", hash = 0x67478e2e },
+]
+
+[[licenses.clarify]]
+crate = "crypte-core"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [
+    { path = "../../LICENSE", hash = 0x67478e2e },
 ]
 
 [bans]

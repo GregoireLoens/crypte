@@ -271,7 +271,7 @@
     <ul class="lock-art__points" aria-label="Principes de Crypte">
       <li><Icon name="shield" class="icon--sm" />Zero-knowledge</li>
       <li><Icon name="computer" class="icon--sm" />Local-first</li>
-      <li><Icon name="code" class="icon--sm" />Open source</li>
+      <li><Icon name="code" class="icon--sm" />Code source disponible</li>
     </ul>
   </section>
 

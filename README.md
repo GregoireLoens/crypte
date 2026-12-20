@@ -2,7 +2,7 @@
   <img src="app/static/logo/crypte-horizontal.svg" alt="Crypte" width="260">
 </p>
 
-<p align="center">Gestionnaire de mots de passe <strong>open source, local-first et zero-knowledge</strong>, avec une UX moderne.</p>
+<p align="center">Gestionnaire de mots de passe <strong>local-first et zero-knowledge</strong>, avec une UX moderne.</p>
 
 <p align="center">
   <a href="https://github.com/GregoireLoens/crypte/actions/workflows/security.yml"><img src="https://github.com/GregoireLoens/crypte/actions/workflows/security.yml/badge.svg?branch=main" alt="Contrôles de sécurité"></a>
@@ -14,7 +14,7 @@
 - **Complet** : entrées, dossiers, tags/favoris, champs personnalisés, historique, pièces jointes, TOTP, générateur, audit local (mots de passe faibles/réutilisés/anciens), import/export CSV-JSON.
 - **Sûr** : changement de mot de passe/fichier clé (re-chiffrement atomique), **sauvegardes `.bak` faciles** (instantanés horodatés créés en un clic, listés/restaurés/supprimés dans l’app, en plus du `.bak` roulant automatique), verrouillage automatique, presse-papiers effacé automatiquement, permissions `0600`.
 - **Interop KeePass** : format `.kdbx` natif (KeePass 2, KeePassXC), testé en interopérabilité.
-- **Open source** : licence [Apache-2.0](LICENSE).
+- **Licence** : [MITNC-1.0](LICENSE), avec des exclusions et obligations spécifiques à lire avant réutilisation.
 
 Guide d’utilisation détaillé : [docs/UTILISATION.md](docs/UTILISATION.md).
 
@@ -163,4 +163,5 @@ un audit de sécurité externe indépendant reste recommandé.
 
 ## Licence
 
-Apache-2.0 — voir [LICENSE](LICENSE).
+MITNC-1.0 — voir [LICENSE](LICENSE). Cette licence personnalisée comporte des
+exclusions et des obligations de redistribution spécifiques.
