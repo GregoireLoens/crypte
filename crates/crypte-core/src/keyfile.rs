@@ -1,11 +1,13 @@
 //! Fichiers clés KDBX : chargement (zéroïsé au drop) et génération.
 
+use std::io::Write;
 use std::path::Path;
 
 use rand::TryRngCore;
 use secrecy::{ExposeSecret, SecretSlice};
 use zeroize::Zeroizing;
 
+use crate::error::atomic::{self, WriteMode};
 use crate::error::{Error, Result};
 
 /// Contenu brut d'un fichier clé.
@@ -76,32 +78,20 @@ pub fn check_keyfile(path: impl AsRef<Path>) -> Result<()> {
 ///
 /// C'est le format recommandé par KeePass pour un fichier clé (`.keyx` /
 /// `.key` binaire) : la crate dérive alors la clé directement des octets.
-/// Le fichier est créé avec les permissions propriétaire (`0600` sur Unix) :
-/// un fichier clé est un facteur d'authentification, pas un fichier public.
+/// Le fichier est écrit atomiquement avec les permissions propriétaire (`0600`
+/// sur Unix) : un fichier clé est un facteur d'authentification, pas un fichier
+/// public. En cas d'échec avant publication, l'ancien fichier reste intact.
 pub fn generate_keyfile(path: impl AsRef<Path>) -> Result<()> {
-    use std::io::Write;
-
     let mut bytes = Zeroizing::new([0u8; 32]);
     rand::rngs::OsRng
         .try_fill_bytes(&mut bytes[..])
         .map_err(|e| Error::KeyFile(format!("génération aléatoire : {e}")))?;
-    let path = path.as_ref();
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    // Un fichier clé préexistant avec des permissions trop larges est resserré.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    file.write_all(&bytes[..])?;
-    file.sync_all()?;
+    // Le remplaçant est écrit et synchronisé dans un temporaire 0600 avant le
+    // rename : une génération interrompue laisse l'ancien fichier clé intact.
+    atomic::write(path.as_ref(), WriteMode::Replace, |file| -> Result<()> {
+        file.write_all(&bytes[..])?;
+        Ok(())
+    })?;
     Ok(())
 }
 

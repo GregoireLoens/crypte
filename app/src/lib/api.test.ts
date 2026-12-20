@@ -3,8 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { entriesList, vaultCreate, vaultRekey } from "./api";
-import { ApiError, asApiError, errorMessage } from "./errors";
+import {
+  entriesList,
+  passwordStrength,
+  vaultCreate,
+  vaultRekey,
+} from "#lib/api.ts";
+import { ApiError, asApiError, errorMessage } from "#lib/errors.ts";
 
 describe("contrat API Tauri", () => {
   beforeEach(() => {
@@ -23,6 +28,15 @@ describe("contrat API Tauri", () => {
     invoke.mockResolvedValue([]);
     await expect(entriesList()).resolves.toEqual([]);
     expect(invoke).toHaveBeenCalledWith("entries_list", undefined);
+  });
+
+  it("transmet le secret à password_strength via call()", async () => {
+    const password = "a".repeat(20);
+    const strength = { score: 1, bits: 37.603_517_745_128_734 };
+    invoke.mockResolvedValue(strength);
+
+    await expect(passwordStrength(password)).resolves.toEqual(strength);
+    expect(invoke).toHaveBeenCalledWith("password_strength", { password });
   });
 
   it("normalise une erreur structurale Tauri en ApiError", async () => {

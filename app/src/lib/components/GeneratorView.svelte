@@ -1,10 +1,22 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { EntryInfo, EntryDraft, PasswordOptions } from "#lib/types.ts";
+  import type {
+    EntryInfo,
+    EntryDraft,
+    PasswordOptions,
+    PasswordStrength,
+  } from "#lib/types.ts";
   import * as api from "#lib/api.ts";
   import { errorMessage } from "#lib/errors.ts";
+  import { describePasswordStrength } from "#lib/password.ts";
   import { clipboardClearSeconds, copyWithAutoClear } from "#lib/clipboard.ts";
+  import {
+    defaultPasswordOptions,
+    estimateEntropy,
+    hasCharacterSet,
+  } from "#lib/generator.ts";
   import Icon from "./Icon.svelte";
+  import GeneratorOptions from "./GeneratorOptions.svelte";
 
   let {
     entries,
@@ -18,12 +30,9 @@
     initialTarget?: string;
   } = $props();
 
-  let length = $state(20);
-  let upper = $state(true);
-  let digits = $state(true);
-  let symbols = $state(true);
-  let avoid = $state(true);
+  let options = $state<PasswordOptions>(defaultPasswordOptions());
   let generated = $state("");
+  let strength = $state<PasswordStrength | null>(null);
   // svelte-ignore state_referenced_locally
   let target = $state(initialTarget);
   let busy = $state(false);
@@ -37,39 +46,11 @@
     applyGeneration += 1;
   });
 
-  const options = $derived({
-    length,
-    lower: true,
-    upper,
-    digits,
-    symbols,
-    avoid_ambiguous: avoid,
-  });
-
-  const poolSize = $derived.by(() => {
-    const lower = avoid ? 25 : 26;
-    const upperSet = avoid ? 24 : 26;
-    const digitSet = avoid ? 8 : 10;
-    const symbolSet = 23;
-    return (
-      lower +
-      (upper ? upperSet : 0) +
-      (digits ? digitSet : 0) +
-      (symbols ? symbolSet : 0)
-    );
-  });
-
-  const bits = $derived(
-    Math.max(0, Math.round(length * Math.log2(Math.max(1, poolSize)))),
-  );
-  const score = $derived(
-    bits < 45 ? 1 : bits < 60 ? 2 : bits < 80 ? 3 : 4,
-  );
-  const strength = $derived.by(() => {
-    if (score === 4) return { label: "Fort", tone: "ok", icon: "verified_user" };
-    if (score === 3) return { label: "Solide", tone: "ok", icon: "check_circle" };
-    if (score === 2) return { label: "Moyen", tone: "warn", icon: "warning" };
-    return { label: "Faible", tone: "danger", icon: "error" };
+  // Cette estimation décrit les options, jamais le mot de passe réellement généré.
+  const estimatedBits = $derived(estimateEntropy(options));
+  const strengthView = $derived.by(() => {
+    if (!strength) return null;
+    return { ...strength, ...describePasswordStrength(strength.score) };
   });
 
   const sortedEntries = $derived(
@@ -78,6 +59,9 @@
 
   async function regenerate() {
     const request = ++generation;
+    generated = "";
+    strength = null;
+    if (!hasCharacterSet(options)) return;
     try {
       const opts: PasswordOptions = {
         ...options,
@@ -85,6 +69,10 @@
       const password = await api.generatePassword(opts);
       if (destroyed || request !== generation) return;
       generated = password;
+
+      const currentStrength = await api.passwordStrength(password);
+      if (destroyed || request !== generation) return;
+      strength = currentStrength;
     } catch (e) {
       if (!destroyed && request === generation) {
         onnotify(errorMessage(e), { icon: "error", error: true });
@@ -94,11 +82,12 @@
 
   $effect(() => {
     // Régénère à chaque changement d'options (les propriétés lues sont suivies).
-    void length;
-    void upper;
-    void digits;
-    void symbols;
-    void avoid;
+    void options.length;
+    void options.lower;
+    void options.upper;
+    void options.digits;
+    void options.symbols;
+    void options.avoid_ambiguous;
     void regenerate();
   });
 
@@ -187,23 +176,43 @@
     <div class="generator-grid">
       <section class="gen-output" aria-label="Mot de passe généré">
         <div class="gen-output__top">
-          <span class="status-pill status-pill--{strength.tone}">
-            <Icon name={strength.icon} class="icon--xs" />
-            <span>{strength.label}</span>
-          </span>
-          <span class="gen-entropy">{bits} bits d’entropie</span>
+          {#if strengthView}
+            <span class="status-pill status-pill--{strengthView.tone}">
+              <Icon name={strengthView.icon} class="icon--xs" />
+              <span>{strengthView.label}</span>
+            </span>
+            <span class="gen-entropy">
+              {Math.round(strengthView.bits)} bits · score du mot de passe
+            </span>
+          {:else if generated}
+            <span class="gen-entropy">Calcul de la robustesse…</span>
+          {/if}
         </div>
+        <p class="field__hint">
+          Estimation théorique de l’alphabet (options) : {estimatedBits} bits — ne
+          détermine pas le score.
+        </p>
         <output class="gen-value" aria-label="Mot de passe généré">{generated}</output>
         <div class="gen-bars" aria-hidden="true">
           {#each [1, 2, 3, 4] as value (value)}
-            <span class:is-on={value <= score}></span>
+            <span class:is-on={value <= (strengthView?.score ?? 0)}></span>
           {/each}
         </div>
         <div class="gen-actions">
-          <button class="btn gen-copy-btn" type="button" onclick={copy}>
+          <button
+            class="btn gen-copy-btn"
+            type="button"
+            onclick={copy}
+            disabled={!generated}
+          >
             <Icon name="content_copy" class="icon--sm" />Copier
           </button>
-          <button class="btn gen-regen-btn" type="button" onclick={regenerate}>
+          <button
+            class="btn gen-regen-btn"
+            type="button"
+            onclick={regenerate}
+            disabled={!hasCharacterSet(options)}
+          >
             <Icon name="refresh" class="icon--sm" />Régénérer
           </button>
         </div>
@@ -211,80 +220,7 @@
 
       <section class="gen-options" aria-labelledby="gen-options-title">
         <h3 id="gen-options-title">Options</h3>
-        <div class="range-field">
-          <div class="range-field__head">
-            <label for="gen-length">Longueur</label>
-            <span class="range-value">{length}</span>
-          </div>
-          <input
-            class="range"
-            type="range"
-            id="gen-length"
-            min="8"
-            max="48"
-            step="1"
-            bind:value={length}
-            aria-valuetext="{length} caractères"
-          />
-          <p class="field__hint">
-            Entre 8 et 48 caractères. 16 ou plus est recommandé.
-          </p>
-        </div>
-        <div class="option-list">
-          <div class="option-row">
-            <div>
-              <span class="option-row__title" id="gen-upper-label">Majuscules</span
-              ><span class="option-row__desc">A–Z</span>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                bind:checked={upper}
-                aria-labelledby="gen-upper-label"
-              /><span class="switch__track"><span class="switch__thumb"></span></span>
-            </label>
-          </div>
-          <div class="option-row">
-            <div>
-              <span class="option-row__title" id="gen-digits-label">Chiffres</span
-              ><span class="option-row__desc">0–9</span>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                bind:checked={digits}
-                aria-labelledby="gen-digits-label"
-              /><span class="switch__track"><span class="switch__thumb"></span></span>
-            </label>
-          </div>
-          <div class="option-row">
-            <div>
-              <span class="option-row__title" id="gen-symbols-label">Symboles</span
-              ><span class="option-row__desc">! @ # $ % &amp; …</span>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                bind:checked={symbols}
-                aria-labelledby="gen-symbols-label"
-              /><span class="switch__track"><span class="switch__thumb"></span></span>
-            </label>
-          </div>
-          <div class="option-row">
-            <div>
-              <span class="option-row__title" id="gen-avoid-label"
-                >Éviter les caractères ambigus</span
-              ><span class="option-row__desc">0 O l I 1</span>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                bind:checked={avoid}
-                aria-labelledby="gen-avoid-label"
-              /><span class="switch__track"><span class="switch__thumb"></span></span>
-            </label>
-          </div>
-        </div>
+        <GeneratorOptions bind:options showLower={false} />
       </section>
 
       <section class="gen-apply" aria-labelledby="gen-apply-title">
@@ -306,7 +242,7 @@
           <button
             class="btn btn--primary"
             type="button"
-            disabled={!target || busy}
+            disabled={!target || !generated || busy}
             onclick={applyToEntry}
           >
             <Icon name="key" class="icon--sm" />Appliquer

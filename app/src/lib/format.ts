@@ -62,18 +62,78 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
 const relativeFormatter = new Intl.RelativeTimeFormat("fr-FR", {
   numeric: "auto",
 });
+const decimalFormatter = new Intl.NumberFormat("fr-FR", {
+  maximumFractionDigits: 1,
+});
+
+/** Taille en unités binaires, avec repli lisible pour une valeur invalide. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${decimalFormatter.format(bytes)} o`;
+  const units = ["Ko", "Mio", "Gio", "Tio"];
+  let value = bytes;
+  let unit = -1;
+  do {
+    value /= 1024;
+    unit += 1;
+  } while (value >= 1024 && unit < units.length - 1);
+  return `${decimalFormatter.format(value)} ${units[unit]}`;
+}
+
+/** Timestamp ISO UTC extrait d'un instantané, ou `null` si le nom est invalide. */
+export function backupDateTime(name: string): string | null {
+  const match = name.match(
+    /\.(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.bak$/,
+  );
+  if (!match) return null;
+  const [, year, month, day, hour, minute, second] = match;
+  const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
+  const date = new Date(iso);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getUTCFullYear() !== Number(year) ||
+    date.getUTCMonth() + 1 !== Number(month) ||
+    date.getUTCDate() !== Number(day) ||
+    date.getUTCHours() !== Number(hour) ||
+    date.getUTCMinutes() !== Number(minute) ||
+    date.getUTCSeconds() !== Number(second)
+  ) {
+    return null;
+  }
+  return iso;
+}
+
+/** Date d'un instantané affichée explicitement en UTC. */
+export function formatBackupLabel(name: string): string {
+  const iso = backupDateTime(name);
+  if (!iso) return name;
+  const [date, time] = iso.split("T");
+  const [year, month, day] = date.split("-");
+  return `${day}/${month}/${year} à ${time.slice(0, 8)} UTC`;
+}
 
 /** Date relative en français depuis un timestamp Unix (secondes). */
-export function relativeDate(seconds: number | null | undefined): string {
-  if (!seconds) return "Jamais";
+export function relativeDate(
+  seconds: number | null | undefined,
+  now = Date.now(),
+): string {
+  if (
+    seconds === null ||
+    seconds === undefined ||
+    !Number.isFinite(seconds) ||
+    seconds <= 0
+  ) {
+    return "Jamais";
+  }
   const date = new Date(seconds * 1000);
-  const diffSeconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const diffSeconds = Math.round((date.getTime() - now) / 1000);
   const abs = Math.abs(diffSeconds);
   if (abs < 60) return "à l’instant";
-  if (abs < 3600) return relativeFormatter.format(Math.round(diffSeconds / 60), "minute");
-  if (abs < 86400) return relativeFormatter.format(Math.round(diffSeconds / 3600), "hour");
+  // Troncature vers zéro : évite « 60 minutes » et « 24 heures » aux frontières.
+  if (abs < 3600) return relativeFormatter.format(Math.trunc(diffSeconds / 60), "minute");
+  if (abs < 86400) return relativeFormatter.format(Math.trunc(diffSeconds / 3600), "hour");
   if (abs < 2_592_000) {
-    return relativeFormatter.format(Math.round(diffSeconds / 86400), "day");
+    return relativeFormatter.format(Math.trunc(diffSeconds / 86400), "day");
   }
   return date.toLocaleDateString("fr-FR", {
     day: "numeric",

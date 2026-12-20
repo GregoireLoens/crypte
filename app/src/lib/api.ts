@@ -1,7 +1,7 @@
 // Enveloppes typées autour de `invoke` (commandes Tauri).
 
 import { invoke } from "@tauri-apps/api/core";
-import { asApiError } from "./errors";
+import { asApiError } from "#lib/errors.ts";
 import type {
   AuditReport,
   BackupInfo,
@@ -11,10 +11,11 @@ import type {
   GroupInfo,
   ImportReport,
   PasswordOptions,
+  PasswordStrength,
   Settings,
   TotpStatus,
   VaultStatus,
-} from "./types";
+} from "#lib/types.ts";
 
 /** Appelle une commande et normalise son erreur avant de la remettre à l’UI. */
 async function call<T>(
@@ -156,6 +157,9 @@ export const groupDelete = (path: string) =>
 
 export const generatePassword = (options: PasswordOptions) =>
   call<string>("generate", { options });
+
+export const passwordStrength = (password: string) =>
+  call<PasswordStrength>("password_strength", { password });
 
 export const settingsGet = () => call<Settings>("settings_get");
 

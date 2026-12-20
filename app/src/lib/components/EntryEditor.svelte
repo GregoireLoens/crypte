@@ -4,7 +4,9 @@
   import { generatePassword } from "#lib/api.ts";
   import { errorMessage } from "#lib/errors.ts";
   import { copyWithAutoClear } from "#lib/clipboard.ts";
+  import { defaultPasswordOptions, hasCharacterSet } from "#lib/generator.ts";
   import Icon from "./Icon.svelte";
+  import GeneratorOptions from "./GeneratorOptions.svelte";
 
   let {
     title,
@@ -21,6 +23,7 @@
   } = $props();
 
   let dialogEl = $state<HTMLDialogElement | null>(null);
+  let titleInput = $state<HTMLInputElement | null>(null);
   // svelte-ignore state_referenced_locally
   let group = $state(initialGroup);
   // svelte-ignore state_referenced_locally
@@ -50,14 +53,7 @@
 
   // Générateur
   let showGen = $state(false);
-  let options = $state<PasswordOptions>({
-    length: 20,
-    lower: true,
-    upper: true,
-    digits: true,
-    symbols: true,
-    avoid_ambiguous: true,
-  });
+  let options = $state<PasswordOptions>(defaultPasswordOptions());
   let generated = $state("");
   let destroyed = false;
   let generation = 0;
@@ -65,6 +61,17 @@
   onDestroy(() => {
     destroyed = true;
     generation += 1;
+  });
+
+  $effect(() => {
+    void options.length;
+    void options.lower;
+    void options.upper;
+    void options.digits;
+    void options.symbols;
+    void options.avoid_ambiguous;
+    generation += 1;
+    generated = "";
   });
 
   onMount(() => {
@@ -97,6 +104,11 @@
 
   async function gen() {
     const request = ++generation;
+    generated = "";
+    if (!hasCharacterSet(options)) {
+      error = "Activez au moins un jeu de caractères.";
+      return;
+    }
     try {
       const password = await generatePassword(options);
       if (destroyed || request !== generation) return;
@@ -118,6 +130,7 @@
     if (destroyed) return;
     if (!draft.title?.trim()) {
       error = "Le titre est requis.";
+      titleInput?.focus();
       return;
     }
     busy = true;
@@ -180,7 +193,7 @@
 
     <div class="dialog__body">
       {#if error}
-        <div class="form-summary" role="alert">
+        <div class="form-summary" id="entry-form-error" role="alert">
           <strong>{error}</strong>
         </div>
       {/if}
@@ -198,7 +211,10 @@
             maxlength="120"
             required
             aria-required="true"
+            aria-invalid={error === "Le titre est requis."}
+            aria-describedby={error ? "entry-form-error" : undefined}
             bind:value={draft.title}
+            bind:this={titleInput}
             autofocus
           />
         </div>
@@ -258,6 +274,7 @@
                 title="Générateur de mots de passe"
                 aria-label="Générateur de mots de passe"
                 aria-expanded={showGen}
+                aria-controls="entry-generator-options"
                 onclick={() => (showGen = !showGen)}
               >
                 <Icon name="auto_awesome" class="icon--sm" />
@@ -267,83 +284,21 @@
         </div>
 
         {#if showGen}
-          <div class="gen-sheet field--full">
-            <div class="range-field">
-              <div class="range-field__head">
-                <label for="f-len">Longueur</label>
-                <span class="range-value">{options.length}</span>
-              </div>
-              <input
-                id="f-len"
-                class="range"
-                type="range"
-                min="8"
-                max="64"
-                bind:value={options.length}
-              />
-            </div>
-            <div class="option-list">
-              <div class="option-row">
-                <div>
-                  <span class="option-row__title">Minuscules</span>
-                  <span class="option-row__desc">a–z</span>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" bind:checked={options.lower} aria-label="Minuscules" />
-                  <span class="switch__track"><span class="switch__thumb"></span></span>
-                </label>
-              </div>
-              <div class="option-row">
-                <div>
-                  <span class="option-row__title">Majuscules</span>
-                  <span class="option-row__desc">A–Z</span>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" bind:checked={options.upper} aria-label="Majuscules" />
-                  <span class="switch__track"><span class="switch__thumb"></span></span>
-                </label>
-              </div>
-              <div class="option-row">
-                <div>
-                  <span class="option-row__title">Chiffres</span>
-                  <span class="option-row__desc">0–9</span>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" bind:checked={options.digits} aria-label="Chiffres" />
-                  <span class="switch__track"><span class="switch__thumb"></span></span>
-                </label>
-              </div>
-              <div class="option-row">
-                <div>
-                  <span class="option-row__title">Symboles</span>
-                  <span class="option-row__desc">! @ # $ % &amp; …</span>
-                </div>
-                <label class="switch">
-                  <input type="checkbox" bind:checked={options.symbols} aria-label="Symboles" />
-                  <span class="switch__track"><span class="switch__thumb"></span></span>
-                </label>
-              </div>
-              <div class="option-row">
-                <div>
-                  <span class="option-row__title">Éviter les caractères ambigus</span>
-                  <span class="option-row__desc">0 O l I 1</span>
-                </div>
-                <label class="switch">
-                  <input
-                    type="checkbox"
-                    bind:checked={options.avoid_ambiguous}
-                    aria-label="Éviter les caractères ambigus"
-                  />
-                  <span class="switch__track"><span class="switch__thumb"></span></span>
-                </label>
-              </div>
-            </div>
-            <div class="gen-actions-row">
-              <button type="button" class="btn btn--tonal btn--sm" onclick={gen}>
+          <div class="gen-sheet field--full" id="entry-generator-options">
+            <GeneratorOptions bind:options />
+            <div class="button-row">
+              <button
+                type="button"
+                class="btn btn--tonal btn--sm"
+                onclick={gen}
+                disabled={!hasCharacterSet(options)}
+              >
                 <Icon name="refresh" class="icon--sm" />Générer
               </button>
               {#if generated}
-                <code class="gen-result">{generated}</code>
+                <output class="gen-result" aria-label="Mot de passe généré">
+                  {generated}
+                </output>
                 <button
                   type="button"
                   class="btn btn--primary btn--sm"
@@ -421,28 +376,28 @@
                   <input
                     type="text"
                     placeholder="Nom du champ"
-                    aria-label="Nom du champ personnalisé"
+                    aria-label={`Nom du champ personnalisé ${index + 1}`}
                     bind:value={customFields[index].name}
                   />
                   <input
                     type={customFields[index].protected ? "password" : "text"}
                     placeholder="Valeur"
-                    aria-label="Valeur du champ personnalisé"
+                    aria-label={`Valeur du champ personnalisé ${index + 1}`}
                     bind:value={customFields[index].value}
                   />
                   <label class="switch custom-protected" title="Valeur protégée">
                     <input
                       type="checkbox"
                       bind:checked={customFields[index].protected}
-                      aria-label="Valeur protégée"
+                      aria-label={`Valeur protégée du champ ${index + 1}`}
                     />
                     <span class="switch__track"><span class="switch__thumb"></span></span>
                   </label>
                   <button
                     class="icon-btn danger"
                     type="button"
-                    title="Supprimer le champ"
-                    aria-label="Supprimer le champ personnalisé"
+                    title={`Supprimer le champ ${index + 1}`}
+                    aria-label={`Supprimer le champ personnalisé ${index + 1}`}
                     onclick={() =>
                       (customFields = customFields.filter(
                         (_, i) => i !== index,
@@ -506,15 +461,8 @@
     background: var(--surface-container-low);
   }
 
-  .gen-sheet .range-field {
+  .gen-sheet :global(.range-field) {
     padding-bottom: 10px;
-  }
-
-  .gen-actions-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
   }
 
   .gen-result {
@@ -561,17 +509,7 @@
     min-width: 0;
     min-height: 40px;
     padding: 0 10px;
-    border: 1px solid var(--app-control-border);
-    border-radius: var(--radius-md);
-    background: var(--app-field);
-    color: var(--on-surface);
     font-size: 13px;
-  }
-
-  .custom-row input:not([type="checkbox"]):focus-visible {
-    outline: 0;
-    border-color: var(--md-sys-color-primary);
-    box-shadow: 0 0 0 3px var(--app-ring);
   }
 
   @media (max-width: 560px) {

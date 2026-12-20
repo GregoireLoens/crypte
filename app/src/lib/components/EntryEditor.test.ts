@@ -65,11 +65,11 @@ describe("EntryEditor", () => {
       screen.getByRole("button", { name: /Ajouter un champ/i }),
     );
     await fireEvent.input(
-      screen.getByLabelText("Nom du champ personnalisé"),
+      screen.getByLabelText(/Nom du champ personnalisé/),
       { target: { value: "Compte" } },
     );
     await fireEvent.input(
-      screen.getByLabelText("Valeur du champ personnalisé"),
+      screen.getByLabelText(/Valeur du champ personnalisé/),
       { target: { value: "perso" } },
     );
     await fireEvent.click(screen.getByLabelText(/Ajouter aux favoris/i));

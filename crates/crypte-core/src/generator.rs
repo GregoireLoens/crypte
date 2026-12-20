@@ -6,6 +6,9 @@ use secrecy::SecretString;
 
 use crate::error::{Error, Result};
 
+pub const PASSWORD_MIN_LENGTH: usize = 8;
+pub const PASSWORD_MAX_LENGTH: usize = 64;
+
 const LOWER_ALL: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const LOWER_SAFE: &[u8] = b"abcdefghijkmnopqrstuvwxyz"; // sans `l` (ambigu avec 1)
 const UPPER_ALL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -68,13 +71,14 @@ impl PasswordOptions {
 
 /// Génère un mot de passe aléatoire selon `options`.
 ///
-/// Erreur si aucun jeu de caractères n'est activé ou si `length == 0`
-/// (les options viennent de l'UI : jamais de panic sur entrée utilisateur).
+/// Erreur si aucun jeu de caractères n'est activé ou si la longueur sort des
+/// bornes 8–64 (les options viennent de l'UI : jamais de panic sur entrée
+/// utilisateur).
 pub fn generate_password(options: &PasswordOptions) -> Result<SecretString> {
-    if options.length == 0 {
-        return Err(Error::InvalidPasswordOptions(
-            "longueur doit être > 0".into(),
-        ));
+    if !(PASSWORD_MIN_LENGTH..=PASSWORD_MAX_LENGTH).contains(&options.length) {
+        return Err(Error::InvalidPasswordOptions(format!(
+            "longueur doit être comprise entre {PASSWORD_MIN_LENGTH} et {PASSWORD_MAX_LENGTH}"
+        )));
     }
     let alphabet = options.alphabet();
     if alphabet.is_empty() {
@@ -167,6 +171,30 @@ mod tests {
         };
         let pw = generate_password(&opts).unwrap();
         assert!(pw.expose_secret().chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn length_bounds_are_8_and_64() {
+        assert_eq!((PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH), (8, 64));
+        for length in [8, 64] {
+            let opts = PasswordOptions {
+                length,
+                ..Default::default()
+            };
+            let pw = generate_password(&opts).unwrap();
+            assert_eq!(pw.expose_secret().len(), length);
+        }
+
+        for length in [7, 65] {
+            let opts = PasswordOptions {
+                length,
+                ..Default::default()
+            };
+            assert!(matches!(
+                generate_password(&opts),
+                Err(Error::InvalidPasswordOptions(_))
+            ));
+        }
     }
 
     #[test]

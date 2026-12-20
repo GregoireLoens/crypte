@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import SettingsView from "./SettingsView.svelte";
-import type { AuditReport, AuditState, Settings, VaultStatus } from "#lib/types.ts";
+import type {
+  AuditReport,
+  AuditState,
+  BackupInfo,
+  Settings,
+  VaultStatus,
+} from "#lib/types.ts";
 
 const api = vi.hoisted(() => ({
   settingsUpdate: vi.fn(),
@@ -52,9 +58,10 @@ const emptyReport: AuditReport = {
 function renderView(
   overrides: Partial<Settings> = {},
   auditState: AuditState = { status: "ready", report: emptyReport },
+  onvaultchangedImpl: () => Promise<void> | void = () => Promise.resolve(),
 ) {
   const onsettingsupdated = vi.fn();
-  const onvaultchanged = vi.fn().mockResolvedValue(undefined);
+  const onvaultchanged = vi.fn(onvaultchangedImpl);
   const onlocknow = vi.fn();
   const onviewreview = vi.fn();
   const onauditretry = vi.fn();
@@ -80,6 +87,14 @@ function renderView(
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 describe("SettingsView", () => {
   beforeEach(() => {
     for (const fn of Object.values(api)) fn.mockReset();
@@ -92,7 +107,7 @@ describe("SettingsView", () => {
     api.vaultBackupCreate.mockResolvedValue({
       name: "coffre.kdbx.2026-12-17-153000.bak",
       size_bytes: 2048,
-      created_at: 1_765_900_000,
+      created_at: 1_797_521_400,
     });
     api.vaultBackupRestore.mockResolvedValue(status);
     api.vaultBackupDelete.mockResolvedValue([]);
@@ -185,20 +200,82 @@ describe("SettingsView", () => {
     );
   });
 
+  it("ordonne rekey, notification, rechargement des sauvegardes et message", async () => {
+    const rekeyPending = deferred<void>();
+    const changedPending = deferred<void>();
+    const reloadPending = deferred<BackupInfo[]>();
+    const events: string[] = [];
+
+    api.vaultBackupList
+      .mockResolvedValueOnce([]) // chargement au montage
+      .mockResolvedValueOnce([]) // comptage avant le rekey
+      .mockImplementationOnce(() => {
+        events.push("reload");
+        return reloadPending.promise;
+      });
+    api.vaultRekey.mockImplementationOnce(() => {
+      events.push("api");
+      return rekeyPending.promise;
+    });
+
+    const { onvaultchanged } = renderView(
+      {},
+      { status: "ready", report: emptyReport },
+      () => {
+        events.push("onvaultchanged");
+        return changedPending.promise;
+      },
+    );
+
+    await fireEvent.input(
+      screen.getByLabelText(/Nouveau mot de passe maître/i),
+      { target: { value: "nouveau-pw" } },
+    );
+    await fireEvent.input(screen.getByLabelText(/Confirmer le mot de passe/i), {
+      target: { value: "nouveau-pw" },
+    });
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Appliquer le nouveau facteur/i }),
+    );
+
+    await waitFor(() => expect(api.vaultRekey).toHaveBeenCalledTimes(1));
+    expect(events).toEqual(["api"]);
+    expect(
+      screen.queryByText(/Facteurs de protection mis à jour/),
+    ).not.toBeInTheDocument();
+
+    rekeyPending.resolve();
+    await waitFor(() => expect(onvaultchanged).toHaveBeenCalledTimes(1));
+    expect(events).toEqual(["api", "onvaultchanged"]);
+    expect(api.vaultBackupList).toHaveBeenCalledTimes(2);
+
+    changedPending.resolve();
+    await waitFor(() => expect(api.vaultBackupList).toHaveBeenCalledTimes(3));
+    expect(events).toEqual(["api", "onvaultchanged", "reload"]);
+    expect(
+      screen.queryByText(/Facteurs de protection mis à jour/),
+    ).not.toBeInTheDocument();
+
+    reloadPending.resolve([]);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Facteurs de protection mis à jour/,
+    );
+  });
+
   it("crée, liste, restaure et supprime les instantanés .bak horodatés", async () => {
     const snapshot = {
       name: "coffre.kdbx.2026-12-17-153000.bak",
       size_bytes: 2048,
-      created_at: 1_765_900_000,
+      created_at: 1_797_521_400,
     };
     api.vaultBackupList.mockResolvedValue([snapshot]);
     api.vaultBackupDelete.mockResolvedValue([]);
     const { onvaultchanged } = renderView();
 
     expect(
-      await screen.findByText("17/12/2026 à 15:30:00"),
+      await screen.findByText("17/12/2026 à 15:30:00 UTC"),
     ).toBeInTheDocument();
-    expect(screen.getByText(/2048|2\.0 Ko/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 Ko/i)).toBeInTheDocument();
 
     await fireEvent.click(
       screen.getByRole("button", { name: /Créer un \.bak maintenant/i }),
@@ -210,7 +287,9 @@ describe("SettingsView", () => {
     );
 
     await fireEvent.click(
-      screen.getByRole("button", { name: /^Restaurer$/ }),
+      screen.getByRole("button", {
+        name: `Restaurer la sauvegarde ${snapshot.name}`,
+      }),
     );
     await waitFor(() =>
       expect(api.vaultBackupRestore).toHaveBeenCalledWith(snapshot.name),
@@ -234,7 +313,7 @@ describe("SettingsView", () => {
       {
         name: "coffre.kdbx.2026-12-17-153000.bak",
         size_bytes: 2048,
-        created_at: 1_765_900_000,
+        created_at: 1_797_521_400,
       },
     ]);
     const confirmSpy = vi
@@ -390,6 +469,27 @@ describe("SettingsView", () => {
     ).not.toBeInTheDocument();
     await fireEvent.click(screen.getByRole("button", { name: /Réessayer/i }));
     expect(onauditretry).toHaveBeenCalledOnce();
+  });
+
+  it("ignore une sauvegarde terminée après destruction", async () => {
+    const pending = deferred<BackupInfo>();
+    api.vaultBackupCreate.mockReturnValueOnce(pending.promise);
+    const { onvaultchanged, unmount } = renderView();
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: /Créer un \.bak maintenant/i }),
+    );
+    await waitFor(() => expect(api.vaultBackupCreate).toHaveBeenCalled());
+    unmount();
+    pending.resolve({
+      name: "coffre.kdbx.2026-12-17-153000.bak",
+      size_bytes: 2048,
+      created_at: 1_797_521_400,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(onvaultchanged).not.toHaveBeenCalled();
+    expect(api.vaultBackupList).toHaveBeenCalledTimes(1);
   });
 
   it("change le thème via les cartes Apparence", async () => {

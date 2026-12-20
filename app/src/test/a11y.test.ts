@@ -9,6 +9,7 @@ import type { EntryDetails, EntryInfo, Settings, VaultStatus } from "#lib/types.
 
 const api = vi.hoisted(() => ({
   entryTotp: vi.fn(),
+  passwordStrength: vi.fn().mockResolvedValue({ score: 2, bits: 45 }),
   vaultAudit: vi.fn(),
   settingsUpdate: vi.fn(),
   vaultRekey: vi.fn(),
@@ -47,7 +48,12 @@ async function expectAccessible(container: HTMLElement) {
     },
   });
   expect(
-    results.violations.map((v) => `${v.id} (${v.impact}): ${v.help}`),
+    results.violations.map(
+      (v) =>
+        `${v.id} (${v.impact}): ${v.help} — ${v.nodes
+          .map((node) => node.target.join(", "))
+          .join(" | ")}`,
+    ),
   ).toEqual([]);
 }
 

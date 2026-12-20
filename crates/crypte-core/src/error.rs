@@ -2,6 +2,12 @@
 
 use std::path::Path;
 
+// Primitive technique partagée par les sous-systèmes qui utilisent déjà ce
+// module de base. Elle est générique sur l'erreur et ne dépend pas d'`error`,
+// ce qui évite tout cycle ; elle reste strictement interne à la crate.
+#[path = "atomic.rs"]
+pub(crate) mod atomic;
+
 /// Résultat standard de crypte-core.
 pub type Result<T> = std::result::Result<T, Error>;
 

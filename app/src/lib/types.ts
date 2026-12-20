@@ -99,6 +99,14 @@ export interface PasswordOptions {
   avoid_ambiguous: boolean;
 }
 
+/** Résultat calculé par le cœur Rust, sans label ni algorithme côté UI. */
+export interface PasswordStrength {
+  /** Score de 0 (vide) à 4 (fort). */
+  score: number;
+  /** Estimation d’entropie en bits renvoyée par le cœur. */
+  bits: number;
+}
+
 export interface Settings {
   clipboard_clear_seconds: number;
   auto_lock_minutes: number;

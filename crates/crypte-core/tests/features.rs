@@ -7,7 +7,7 @@ use std::fs;
 use secrecy::SecretString;
 use uuid::Uuid;
 
-use crypte_core::audit::audit;
+use crypte_core::audit::try_audit;
 use crypte_core::transfer::{
     export_csv, export_json, import_csv, import_json, write_export_csv, write_export_json,
     write_private_file,
@@ -603,7 +603,7 @@ fn audit_detects_weak_and_reused_passwords() {
         )
         .unwrap();
 
-    let report = audit(&vault);
+    let report = try_audit(&vault).unwrap();
     assert_eq!(report.total_entries, 4);
     assert!(report.weak.iter().any(|e| e.title == "Faible"));
     assert_eq!(report.reused.len(), 1);

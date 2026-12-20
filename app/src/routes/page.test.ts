@@ -41,6 +41,7 @@ const api = vi.hoisted(() => ({
   groupRename: vi.fn(),
   groupDelete: vi.fn(),
   generatePassword: vi.fn(),
+  passwordStrength: vi.fn(),
 }));
 
 const clipboard = vi.hoisted(() => ({
@@ -164,13 +165,14 @@ describe("page principale", () => {
       info: currentEntries.find((item) => item.uuid === uuid) ?? entry,
     }));
     api.generatePassword.mockResolvedValue("Gen3rated-Passw0rd!");
+    api.passwordStrength.mockResolvedValue({ score: 4, bits: 110 });
     api.vaultSave.mockResolvedValue(makeStatus());
     api.vaultLock.mockResolvedValue(undefined);
     api.vaultBackupList.mockResolvedValue([]);
     api.vaultBackupCreate.mockResolvedValue({
       name: "coffre.kdbx.2026-12-17-153000.bak",
       size_bytes: 2048,
-      created_at: 1_765_900_000,
+      created_at: 1_797_521_400,
     });
     api.vaultBackupRestore.mockResolvedValue(makeStatus());
     api.vaultBackupDelete.mockResolvedValue([]);
@@ -459,5 +461,55 @@ describe("page principale", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByText("Ancienne entrée")).not.toBeInTheDocument();
     expect(screen.getAllByText("GitHub").length).toBeGreaterThan(0);
+  });
+
+  it("efface une recherche sans recharger le coffre ni exécuter le debounce", async () => {
+    render(Page);
+    await screen.findByText("GitHub");
+    const initialLoads = api.entriesList.mock.calls.length;
+    const input = screen.getByLabelText("Rechercher dans le coffre");
+
+    await fireEvent.input(input, { target: { value: "GitHub" } });
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Effacer la recherche" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 225));
+
+    expect(input).toHaveValue("");
+    expect(api.entriesSearch).not.toHaveBeenCalled();
+    expect(api.entriesList).toHaveBeenCalledTimes(initialLoads);
+    expect(screen.getAllByText("GitHub").length).toBeGreaterThan(0);
+  });
+
+  it("conserve la création inline d’un dossier dans la barre latérale", async () => {
+    api.groupCreate.mockResolvedValue(undefined);
+    render(Page);
+    await screen.findByText("GitHub");
+
+    await fireEvent.click(
+      screen.getAllByRole("button", { name: "Nouveau dossier" })[0],
+    );
+    const input = screen.getByLabelText("Nom du nouveau dossier");
+    await fireEvent.input(input, { target: { value: "Archive" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(api.groupCreate).toHaveBeenCalledWith("Archive"));
+  });
+
+  it("conserve le renommage inline d’un dossier dans la barre latérale", async () => {
+    api.groupRename.mockResolvedValue(undefined);
+    render(Page);
+    await screen.findByText("GitHub");
+
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Renommer Internet" }),
+    );
+    const input = screen.getByLabelText("Nouveau nom du dossier");
+    await fireEvent.input(input, { target: { value: "Web" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(api.groupRename).toHaveBeenCalledWith("Internet", "Web"),
+    );
   });
 });

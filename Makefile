@@ -1,4 +1,4 @@
-.PHONY: build dev check fmt test install update uninstall test-install test-ui security interop fuzz sbom version-check contracts
+.PHONY: build dev check fmt test install update uninstall test-install test-ui test-e2e security interop fuzz sbom version-check contracts
 
 ## Build release -> dist/ (AppImage + binaire lancéable, voir scripts/build-release.sh)
 build:
@@ -36,6 +36,7 @@ check:
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
 	npm --prefix app run check
+	npm --prefix app run check:e2e
 	npm --prefix app run test
 	npm --prefix app run build
 	./scripts/test-install.sh
@@ -59,6 +60,10 @@ test-install:
 ## Tests UI (Vitest + Testing Library + axe-core)
 test-ui:
 	npm --prefix app run test
+
+## Tests E2E natifs (tauri-driver + WebKitWebDriver requis)
+test-e2e:
+	./scripts/test-e2e.sh
 
 ## Contrôles de sécurité : cargo audit + cargo deny + tests sécurité + interop KeePassXC
 security:

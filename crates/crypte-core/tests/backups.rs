@@ -27,13 +27,65 @@ fn titles(vault: &Vault) -> Vec<String> {
 }
 
 #[test]
+fn try_list_backups_returns_empty_for_readable_or_missing_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("coffres");
+    let path = parent.join("coffre.kdbx");
+    fs::create_dir(&parent).unwrap();
+    let vault = Vault::create(&path, pw("master-pw")).unwrap();
+
+    // Le répertoire est lisible et contient le coffre, mais aucun instantané.
+    assert!(matches!(
+        vault.try_list_backups(),
+        Ok(backups) if backups.is_empty()
+    ));
+
+    // Seul NotFound sur ce chemin optionnel peut encore signifier une absence.
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(&parent).unwrap();
+    assert!(matches!(
+        vault.try_list_backups(),
+        Ok(backups) if backups.is_empty()
+    ));
+}
+
+#[test]
+#[allow(deprecated)]
+fn read_dir_failure_is_an_error_while_deprecated_list_backups_stays_lossy() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("coffres");
+    let path = parent.join("coffre.kdbx");
+    fs::create_dir(&parent).unwrap();
+    let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
+    let snapshot = vault.create_backup().unwrap();
+
+    // L'ancienne API reste utilisable par les consommateurs externes.
+    assert_eq!(vault.list_backups().len(), 1);
+
+    fs::remove_file(path.with_file_name(&snapshot.name)).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(&parent).unwrap();
+    fs::write(&parent, b"parent file").unwrap();
+
+    match vault.try_list_backups() {
+        Err(Error::Io(error)) => {
+            assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
+        }
+        Err(error) => panic!("erreur inattendue : {error:?}"),
+        Ok(backups) => panic!("échec de read_dir converti en liste : {backups:?}"),
+    }
+    // Compatibilité historique : le wrapper déprécié masque toujours l'erreur.
+    assert!(vault.list_backups().is_empty());
+}
+
+#[test]
 fn create_list_and_restore_timestamped_backup() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("coffre.kdbx");
     let mut vault = Vault::create(&path, pw("master-pw")).unwrap();
 
     // Un coffre neuf sans sauvegarde.
-    assert!(vault.list_backups().is_empty());
+    assert!(vault.try_list_backups().unwrap().is_empty());
 
     let uuid = vault.add_entry("", title_draft("Version 1")).unwrap();
     vault.save().unwrap();
@@ -47,7 +99,7 @@ fn create_list_and_restore_timestamped_backup() {
     assert!(path.with_file_name(&first.name).is_file());
     assert_eq!(first.size_bytes, fs::metadata(&path).unwrap().len());
 
-    let listed = vault.list_backups();
+    let listed = vault.try_list_backups().unwrap();
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().any(|b| b.name == first.name));
     assert!(listed.iter().any(|b| b.name == second.name));
@@ -76,7 +128,7 @@ fn create_list_and_restore_timestamped_backup() {
     let reopened = Vault::open(&path, pw("master-pw")).unwrap();
     assert_eq!(titles(&reopened), ["Version 1"]);
     // La restauration a créé un instantané de sécurité de l'état remplacé.
-    let after = vault.list_backups();
+    let after = vault.try_list_backups().unwrap();
     assert_eq!(after.len(), 3, "instantané de sécurité attendu : {after:?}");
     let safety = after
         .iter()
@@ -94,7 +146,7 @@ fn create_backup_refuses_dirty_vault_or_bad_name() {
     vault.add_entry("", title_draft("brouillon")).unwrap();
     let err = vault.create_backup().unwrap_err();
     assert!(matches!(err, Error::InvalidBackup(_)));
-    assert!(vault.list_backups().is_empty());
+    assert!(vault.try_list_backups().unwrap().is_empty());
 
     vault.save().unwrap();
     let snap = vault.create_backup().unwrap();
@@ -122,7 +174,7 @@ fn create_backup_refuses_dirty_vault_or_bad_name() {
         vault.delete_backup_file(&snap.name),
         Err(Error::InvalidBackup(_))
     ));
-    assert!(vault.list_backups().is_empty());
+    assert!(vault.try_list_backups().unwrap().is_empty());
 }
 
 #[test]
@@ -152,7 +204,11 @@ fn restore_refuses_backup_from_old_factor_without_touching_vault() {
         )
         .unwrap();
     // Instantané conservé (choix explicite), mais lié à l'ancien facteur.
-    assert!(vault.list_backups().iter().any(|b| b.name == snap.name));
+    assert!(vault
+        .try_list_backups()
+        .unwrap()
+        .iter()
+        .any(|b| b.name == snap.name));
     let before = fs::read(&path).unwrap();
 
     let err = vault.restore_backup_file(&snap.name).unwrap_err();
@@ -177,7 +233,7 @@ fn rekey_can_delete_all_timestamped_backups() {
     vault.save().unwrap();
     let a = vault.create_backup().unwrap();
     let b = vault.create_backup().unwrap();
-    assert_eq!(vault.list_backups().len(), 2);
+    assert_eq!(vault.try_list_backups().unwrap().len(), 2);
 
     // Variante par défaut : suppression des instantanés et du .bak roulant.
     vault.save().unwrap(); // crée un .bak roulant
@@ -185,7 +241,7 @@ fn rekey_can_delete_all_timestamped_backups() {
     vault
         .rekey(Credentials::default().with_password(pw("nouveau-pw")))
         .unwrap();
-    assert!(vault.list_backups().is_empty());
+    assert!(vault.try_list_backups().unwrap().is_empty());
     assert!(!path.with_file_name(&a.name).exists());
     assert!(!path.with_file_name(&b.name).exists());
     assert!(!path.with_file_name("coffre.kdbx.bak").exists());
@@ -211,7 +267,7 @@ fn restore_refuses_invalid_backup_and_keeps_vault() {
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(titles(&vault), ["Original"]);
     // Aucun instantané de sécurité créé pour une restauration avortée.
-    assert_eq!(vault.list_backups().len(), 1);
+    assert_eq!(vault.try_list_backups().unwrap().len(), 1);
 }
 
 #[cfg(unix)]
@@ -254,7 +310,7 @@ fn rolling_backup_restore_also_creates_safety_snapshot() {
 
     vault.restore_backup().unwrap();
     assert_eq!(titles(&vault), ["V1"]);
-    let snapshots = vault.list_backups();
+    let snapshots = vault.try_list_backups().unwrap();
     assert_eq!(snapshots.len(), 1);
     let safety = Vault::open(path.with_file_name(&snapshots[0].name), pw("master-pw")).unwrap();
     assert_eq!(titles(&safety), ["V2"]);
@@ -281,7 +337,7 @@ fn snapshot_names_reject_invalid_unicode_and_calendar_dates_without_panicking() 
         fs::write(path.with_file_name(name), b"contenu factice").unwrap();
     }
 
-    let listed = vault.list_backups();
+    let listed = vault.try_list_backups().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, valid_leap_day);
 

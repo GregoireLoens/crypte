@@ -27,6 +27,22 @@ crate keepass et fichiers .kdbx locaux
 - Les tokens de `app/src/lib/design/tokens.css` et les logos sont des copies
   OpenDesign : ne pas les modifier localement hors synchronisation prévue.
 
+### Organisation des modules
+
+- `crypte-core/src/vault/` sépare modèle, credentials, conversion, lookup,
+  entrées, pièces jointes, groupes, sauvegardes et persistence. `transfer/`
+  sépare modèle, codecs, export et import. `atomic.rs` est une feuille sans
+  dépendance à `Vault`, et `password.rs` partage l'évaluation de robustesse.
+- `app/src-tauri/src/` sépare `state.rs`, `config.rs`, `session.rs` et
+  `commands/` par domaine. `lib.rs` conserve le bootstrap et la liste nue des
+  commandes dans `generate_handler!`.
+- `app/src/lib/vault/` contient les types et sélecteurs purs de la route ;
+  `routes/page/session.ts` garde les invalidations. Les composants `vault/`,
+  `settings/`, `lock/` et `entry-detail/` restent présentiels et reçus par props.
+- Les dépendances vont des composants vers `api.ts`, puis vers Tauri et
+  `crypte-core`. Aucun module core ne dépend de Tauri ou du frontend, et
+  `atomic.rs` ne dépend ni de `Vault` ni de `transfer`.
+
 ## 2. Contrat des commandes
 
 Les noms de commandes enregistrés dans `generate_handler!` et les enveloppes de
@@ -48,6 +64,12 @@ Codes stables : `locked`, `invalid_input`, `invalid_uuid`, `not_found`,
 `api.ts` convertit toute rejection en `ApiError` via `errors.ts`. Le code métier
 ne doit pas être déduit du texte localisé du message. Les messages ne doivent
 jamais contenir de mot de passe, de clé ou de contenu de coffre.
+
+`try_audit` et `try_list_backups` propagent les erreurs de lecture. Les anciennes
+méthodes sans `try_` sont dépréciées et restent lossy uniquement pour compatibilité
+externe ; le code first-party utilise les variantes strictes. Un fichier de
+configuration absent utilise les valeurs par défaut, mais un JSON corrompu ou une
+erreur I/O est remonté sans réécrire le fichier.
 
 ## 3. État frontend et sessions
 
@@ -75,9 +97,11 @@ réussi purge les détails, brouillons, résultats et minuteurs sensibles.
 
 ```sh
 make check       # versions, contrats, fmt, clippy, tests, build, installation
-make security    # audit, deny, tests de sécurité et interop si disponible
+make security    # audits Rust/npm, deny, tests de sécurité et interop si disponible
 make interop     # interop KeePassXC explicite
+make test-e2e    # vrai binaire + KDBX temporaire (drivers natifs requis)
 make fuzz        # fuzzing KDBX (nightly + cargo-fuzz)
+cargo bench -p crypte-core --bench vault_bench
 node scripts/version.mjs check [X.Y.Z]
 node scripts/test-contracts.mjs
 ```
@@ -85,6 +109,15 @@ node scripts/test-contracts.mjs
 Avant tout commit, `make check` doit être vert. Une release est construite
 uniquement après validation du tag semver et de l’égalité des versions dans les
 manifests et lockfiles. Un tag publié n’est jamais déplacé.
+
+### Tests natifs
+
+`make test-e2e` lance le vrai binaire debug avec `tauri-driver` et
+`WebKitWebDriver`. Chaque test utilise un KDBX synthétique et des répertoires
+HOME/XDG jetables, avec `GDK_BACKEND=x11` pour rester compatible avec X11 et
+Xvfb. Les secrets restent hors des logs et les processus sont nettoyés par
+groupe. Les file choosers GTK ne sont pas pilotés ; ils restent couverts par les
+tests unitaires avec dialogues mockés.
 
 ## 6. Règles de refactoring
 

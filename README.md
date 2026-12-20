@@ -20,9 +20,10 @@ Guide d’utilisation détaillé : [docs/UTILISATION.md](docs/UTILISATION.md).
 Architecture et contrats techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Interface et design system synchronisés avec le projet OpenDesign
-« crypte design » (tokens Material 3, logos, polices et composants communs) :
-`app/src/lib/design/tokens.css`, `app/src/app.css`, `app/static/logo/`,
-`app/static/fonts/`.
+« crypte design » pour les tokens Material 3, logos, polices et primitives
+communes : `app/src/lib/design/tokens.css`, `app/src/app.css`,
+`app/static/logo/`, `app/static/fonts/`. Les styles propres à chaque écran
+restent scopés dans leurs composants Svelte.
 
 ## Stack
 
@@ -42,14 +43,23 @@ crypte/
 │   ├── build-release.sh   # make build (AppImage + binaire dans dist/)
 │   ├── install.sh         # installation / mise à jour en une ligne
 │   ├── test-install.sh    # tests sandbox d'install.sh (sans réseau)
-│   ├── security-check.sh  # make security (audit + deny + tests + interop)
+│   ├── security-check.sh  # audits Rust/npm + deny + tests + interop
 │   ├── test-interop.sh    # make interop (échange KDBX avec KeePassXC)
+│   ├── test-e2e.sh        # vrai binaire + KDBX temporaire isolé
+│   ├── test-contracts.mjs # commandes Tauri et codes d'erreur Rust/TS
+│   ├── version.mjs        # vérifie ou met à jour les versions synchronisées
 │   └── fuzz.sh            # make fuzz (cargo-fuzz, 60 s par défaut)
 ├── fuzz/              # cibles cargo-fuzz (hors workspace)
-├── docs/              # guide, auto-évaluation ASVS, modèle de menace
-├── crates/
-│   └── crypte-core/   # cœur Rust : KDBX, CRUD, générateur, tests sécurité
-├── app/               # application Tauri 2 + frontend Svelte
+├── docs/              # guide, architecture, ASVS, modèle de menace
+├── crates/crypte-core/
+│   ├── src/vault/     # modèle, CRUD, groupes, sauvegardes, persistence
+│   ├── src/transfer/  # codecs et import/export CSV/JSON
+│   ├── src/atomic.rs  # écritures atomiques 0600 et temporaires uniques
+│   └── src/password.rs # évaluation partagée de la robustesse
+├── app/
+│   ├── src/           # frontend Svelte, sélecteurs et composants par domaine
+│   ├── src-tauri/     # état, configuration, session et commandes par domaine
+│   └── e2e/           # parcours natifs WebDriver isolés
 └── .github/workflows/ # release.yml + security.yml
 ```
 
@@ -129,6 +139,7 @@ make dev        # app desktop en dev (Vite + Tauri)
 make check      # fmt + clippy + tests Rust + tests UI + svelte-check + tests d'install
 make test       # tests Rust uniquement (dont sécurité, fonctionnels, perf, UI Vitest à part)
 make test-ui    # tests UI : Vitest + Testing Library + axe-core
+make test-e2e   # tests natifs : tauri-driver + WebKitWebDriver requis
 cargo test -p crypte-core   # cœur Rust seul
 make security   # audits Rust/npm + cargo deny + tests sécurité + interop KeePassXC
 make interop    # échange KDBX avec KeePassXC (keepassxc-cli requis)

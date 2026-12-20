@@ -21,15 +21,16 @@ compte, pas de serveur, pas de télémétrie.
 
 ```
 crypte/
-├── crates/crypte-core/   # cœur Rust : KDBX, crypto, CRUD, générateur, fichiers clés
+├── crates/crypte-core/   # cœur Rust : vault/, transfer/, atomic.rs, password.rs
 ├── fuzz/                 # cibles cargo-fuzz (hors workspace, nightly)
 ├── app/                  # application Tauri 2
-│   ├── src/              # frontend Svelte (routes, composants, api, tokens)
-│   ├── src-tauri/        # backend Tauri (commandes) et icônes
+│   ├── src/              # frontend Svelte (routes, composants par domaine, api, tokens)
+│   ├── src-tauri/        # state/config/session + commands/ et icônes
+│   ├── e2e/              # parcours natifs WebDriver isolés
 │   └── static/           # polices et logos servis par le frontend
-├── scripts/              # build release, installation, interop, sécurité, fuzz
-├── .github/workflows/    # release.yml (releases sur tag v*) + security.yml (audit, interop, fuzz)
-└── Makefile              # build / dev / check / install / update / uninstall / security
+├── scripts/              # build, installation, contrats, versions, E2E, sécurité, fuzz
+├── .github/workflows/    # release.yml (releases sur tag v*) + security.yml (audit, interop, fuzz, E2E)
+└── Makefile              # build / dev / check / install / update / uninstall / security / test-e2e
 ```
 
 ## 3. Commandes
@@ -47,7 +48,9 @@ make security   # cargo audit + cargo deny + tests sécurité + interop KeePassX
 make interop    # interopérabilité KDBX avec keepassxc-cli
 make fuzz       # fuzzing KDBX (nightly + cargo-fuzz, FUZZ_SECONDS=60)
 make test-ui    # tests UI Vitest + Testing Library + axe-core
+make test-e2e   # vrai binaire + KDBX temporaire (tauri-driver + WebKitWebDriver)
 make sbom       # SBOM CycloneDX dans dist/ (cargo-cyclonedx requis)
+cargo bench -p crypte-core --bench vault_bench  # mesures 5 000 entrées
 ```
 
 **Avant tout commit : `make check` doit passer intégralement** (zéro warning
@@ -124,8 +127,9 @@ Les tokens et logos viennent du projet OpenDesign **« crypte design »**
   OpenDesign ; après mise à jour, régénérer les icônes Tauri :
   `cd app && npm run tauri -- icon <chemin absolu>/crypte-icon-1024.png`
   (supprimer ensuite `icons/android/` et `icons/ios/`, inutiles en desktop).
-- `app/src/app.css` contient les composants communs (boutons, champs, chips…) :
-  ne pas dupliquer un composant déjà défini, s'aligner sur la charte.
+- `app/src/app.css` contient les primitives communes (boutons, champs, chips…) :
+  ne pas dupliquer un composant déjà défini, s'aligner sur la charte. Les styles
+  propres à un écran restent scopés dans son composant Svelte.
 
 ## 8. Conventions de code
 
@@ -134,10 +138,12 @@ Les tokens et logos viennent du projet OpenDesign **« crypte design »**
   écriture atomique des coffres.
 - **Svelte** : composants dans `app/src/lib/components/`, API Tauri typée dans
   `app/src/lib/api.ts`, état local `$state`/`$derived`, styles scopés dans le
-  composant ; classes globales uniquement si partagées (app.css).
-- **Tauri** : commandes exposées dans `app/src-tauri/src/lib.rs`, enregistrées
-  dans `generate_handler!`, paramètres en `snake_case` côté Rust et camelCase
-  côté `invoke` (Tauri convertit).
+  composant ; classes globales uniquement si partagées (app.css). Imports `#lib/`
+  avec extension `.ts` pour les modules TypeScript.
+- **Tauri** : commandes groupées dans `app/src-tauri/src/commands/`, enregistrées
+  dans `generate_handler!` de `lib.rs`, paramètres en `snake_case` côté Rust et
+  camelCase côté `invoke` (Tauri convertit). Erreurs `{ code, message }` typées
+  dans `error.rs`, normalisées en `ApiError` côté frontend.
 - **Accessibilité** : `aria-label` sur les boutons icône, focus visible,
   contrastes M3, pas d'information portée par la couleur seule.
 

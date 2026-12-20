@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import GeneratorView from "./GeneratorView.svelte";
-import type { EntryDetails, EntryInfo } from "#lib/types.ts";
+import type {
+  EntryDetails,
+  EntryInfo,
+  PasswordStrength,
+} from "#lib/types.ts";
 
 const api = vi.hoisted(() => ({
   generatePassword: vi.fn(),
+  passwordStrength: vi.fn(),
   entryGet: vi.fn(),
   entryUpdate: vi.fn(),
 }));
@@ -45,6 +50,7 @@ describe("GeneratorView", () => {
     for (const fn of Object.values(api)) fn.mockReset();
     clipboard.copyWithAutoClear.mockReset().mockResolvedValue(undefined);
     api.generatePassword.mockResolvedValue("Gen3rated-Passw0rd!");
+    api.passwordStrength.mockResolvedValue({ score: 4, bits: 110 });
     api.entryGet.mockResolvedValue({
       info: entries[0],
       password: "ancien",
@@ -67,6 +73,10 @@ describe("GeneratorView", () => {
         "Gen3rated-Passw0rd!",
       ),
     );
+    await waitFor(() =>
+      expect(api.passwordStrength).toHaveBeenCalledWith("Gen3rated-Passw0rd!"),
+    );
+    expect(await screen.findByText("Fort")).toBeInTheDocument();
     expect(api.generatePassword).toHaveBeenCalledWith(
       expect.objectContaining({
         length: 20,
@@ -77,7 +87,12 @@ describe("GeneratorView", () => {
         avoid_ambiguous: true,
       }),
     );
-    expect(screen.getByText(/bits d’entropie/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Estimation théorique de l’alphabet \(options\)/),
+    ).toHaveTextContent(/126 bits/);
+    expect(screen.getByText(/score du mot de passe/)).toHaveTextContent(
+      /110 bits/,
+    );
 
     await fireEvent.click(screen.getByRole("button", { name: /Copier/i }));
     expect(clipboard.copyWithAutoClear).toHaveBeenCalledWith(
@@ -140,14 +155,81 @@ describe("GeneratorView", () => {
         "Nouveau-secret",
       ),
     );
+    await waitFor(() =>
+      expect(api.passwordStrength).toHaveBeenCalledWith("Nouveau-secret"),
+    );
     first.resolve("Ancien-secret");
     await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.passwordStrength).toHaveBeenCalledTimes(1);
     expect(container.querySelector(".gen-value")).toHaveTextContent(
       "Nouveau-secret",
     );
     expect(container.querySelector(".gen-value")).not.toHaveTextContent(
       "Ancien-secret",
     );
+  });
+
+  it("ignore une réponse de robustesse plus ancienne", async () => {
+    const first = deferred<PasswordStrength>();
+    const second = deferred<PasswordStrength>();
+    api.generatePassword
+      .mockResolvedValueOnce("Ancien-secret")
+      .mockResolvedValueOnce("Nouveau-secret");
+    api.passwordStrength
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { container } = render(GeneratorView, {
+      props: { entries, onnotify: vi.fn(), onapplied: vi.fn() },
+    });
+    await waitFor(() => expect(api.passwordStrength).toHaveBeenCalledTimes(1));
+
+    await fireEvent.click(screen.getByRole("button", { name: /Régénérer/ }));
+    await waitFor(() => expect(api.passwordStrength).toHaveBeenCalledTimes(2));
+    second.resolve({ score: 4, bits: 110 });
+    expect(await screen.findByText("Fort")).toBeInTheDocument();
+
+    first.resolve({ score: 1, bits: 37.6 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByText("Fort")).toBeInTheDocument();
+    expect(screen.queryByText("Faible")).not.toBeInTheDocument();
+    expect(container.querySelectorAll(".gen-bars .is-on")).toHaveLength(4);
+  });
+
+  it("utilise le score du cœur pour a.repeat(20), séparé de l’estimation des options", async () => {
+    const password = "a".repeat(20);
+    api.generatePassword.mockResolvedValue(password);
+    api.passwordStrength.mockResolvedValue({
+      score: 1,
+      bits: 37.603_517_745_128_734,
+    });
+    const { container } = render(GeneratorView, {
+      props: { entries, onnotify: vi.fn(), onapplied: vi.fn() },
+    });
+
+    await waitFor(() => expect(api.passwordStrength).toHaveBeenCalledWith(password));
+    expect(await screen.findByText("Faible")).toBeInTheDocument();
+    expect(container.querySelectorAll(".gen-bars .is-on")).toHaveLength(1);
+    expect(
+      screen.getByText(/Estimation théorique de l’alphabet \(options\)/),
+    ).toHaveTextContent(/126 bits/);
+    expect(screen.getByText(/score du mot de passe/)).toHaveTextContent(
+      /38 bits/,
+    );
+  });
+
+  it("ignore un échec de robustesse arrivé après destruction", async () => {
+    const pending = deferred<PasswordStrength>();
+    api.passwordStrength.mockReturnValueOnce(pending.promise);
+    const onnotify = vi.fn();
+    const view = render(GeneratorView, {
+      props: { entries, onnotify, onapplied: vi.fn() },
+    });
+    await waitFor(() => expect(api.passwordStrength).toHaveBeenCalledTimes(1));
+
+    view.unmount();
+    pending.reject(new Error("réponse tardive"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onnotify).not.toHaveBeenCalled();
   });
 
   it("n’applique pas un secret après destruction pendant entryGet", async () => {

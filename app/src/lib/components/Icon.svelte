@@ -47,6 +47,6 @@
   const glyph = $derived(GLYPHS[name] ?? name);
 </script>
 
-<span class="material-symbols-rounded icon {fill ? 'ms-fill' : ''} {cls}" aria-hidden="true">
+<span class="material-symbols-rounded icon {fill ? 'icon--fill' : ''} {cls}" aria-hidden="true">
   {glyph}
 </span>

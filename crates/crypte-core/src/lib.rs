@@ -23,6 +23,7 @@ pub mod error;
 pub mod generator;
 mod kdbx_guard;
 pub mod keyfile;
+pub mod password;
 pub mod transfer;
 pub mod vault;
 
