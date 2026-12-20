@@ -1,4 +1,4 @@
-.PHONY: build dev check fmt test install update uninstall test-install test-ui security interop fuzz sbom
+.PHONY: build dev check fmt test install update uninstall test-install test-ui security interop fuzz sbom version-check contracts
 
 ## Build release -> dist/ (AppImage + binaire lancéable, voir scripts/build-release.sh)
 build:
@@ -28,14 +28,25 @@ dev:
 fmt:
 	cargo fmt --all
 
-## Tout vérifier : format, clippy (zéro warning), tests Rust, svelte-check, tests d'installation
+## Tout vérifier : versions, contrats, format, clippy, tests, build et installation
 check:
+	node scripts/version.mjs check
+	node scripts/test-contracts.mjs
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
 	npm --prefix app run check
 	npm --prefix app run test
+	npm --prefix app run build
 	./scripts/test-install.sh
+
+## Vérifie les versions sans modifier les fichiers
+version-check:
+	node scripts/version.mjs check
+
+## Vérifie les contrats commandes Tauri / TypeScript et les codes d'erreur
+contracts:
+	node scripts/test-contracts.mjs
 
 ## Tests Rust uniquement
 test:

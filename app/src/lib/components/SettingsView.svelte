@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-  import * as api from "$lib/api";
-  import type { AuditState, BackupInfo, Settings, VaultStatus } from "$lib/types";
-  import { SCHEME_EVENT, currentScheme, setScheme } from "$lib/theme";
+  import * as api from "#lib/api.ts";
+  import { errorMessage } from "#lib/errors.ts";
+  import type { AuditState, BackupInfo, Settings, VaultStatus } from "#lib/types.ts";
+  import { SCHEME_EVENT, currentScheme, setScheme } from "#lib/theme.ts";
   import Icon from "./Icon.svelte";
 
   let {
@@ -91,7 +92,7 @@
     try {
       backups = await api.vaultBackupList();
     } catch (e) {
-      backupError = String(e);
+      backupError = errorMessage(e);
     }
   }
 
@@ -105,7 +106,7 @@
       await loadBackups();
       backupMessage = `Sauvegarde ${created.name} créée.`;
     } catch (e) {
-      backupError = String(e);
+      backupError = errorMessage(e);
     } finally {
       backupBusy = false;
     }
@@ -130,7 +131,7 @@
       await loadBackups();
       backupMessage = `Sauvegarde ${backup.name} restaurée.`;
     } catch (e) {
-      backupError = String(e);
+      backupError = errorMessage(e);
     } finally {
       backupBusy = false;
     }
@@ -145,7 +146,7 @@
       backups = await api.vaultBackupDelete(backup.name);
       backupMessage = "Sauvegarde supprimée.";
     } catch (e) {
-      backupError = String(e);
+      backupError = errorMessage(e);
     } finally {
       backupBusy = false;
     }
@@ -169,7 +170,7 @@
       onsettingsupdated(updated);
       settingsMessage = "Réglages enregistrés.";
     } catch (e) {
-      settingsError = String(e);
+      settingsError = errorMessage(e);
     } finally {
       settingsBusy = false;
     }
@@ -227,7 +228,7 @@
       newKeyfile = target;
       securityError = "";
     } catch (e) {
-      securityError = String(e);
+      securityError = errorMessage(e);
     }
   }
 
@@ -280,7 +281,7 @@
         ? "Facteurs de protection mis à jour ; anciennes sauvegardes supprimées."
         : "Facteurs de protection mis à jour ; instantanés horodatés conservés (ouvrables avec l'ancien facteur).";
     } catch (e) {
-      securityError = String(e);
+      securityError = errorMessage(e);
     } finally {
       securityBusy = false;
     }
@@ -303,7 +304,7 @@
       await loadBackups();
       securityMessage = "Sauvegarde restaurée.";
     } catch (e) {
-      securityError = String(e);
+      securityError = errorMessage(e);
     } finally {
       securityBusy = false;
     }
@@ -341,7 +342,7 @@
       const count = await api.vaultExport(target, format);
       transferMessage = `${count} entrée(s) exportée(s) vers ${target} (fichier en clair, permissions propriétaire).`;
     } catch (e) {
-      transferError = String(e);
+      transferError = errorMessage(e);
     } finally {
       transferBusy = false;
     }
@@ -372,7 +373,7 @@
         transferError = report.errors.join("\n");
       }
     } catch (e) {
-      transferError = String(e);
+      transferError = errorMessage(e);
     } finally {
       transferBusy = false;
     }

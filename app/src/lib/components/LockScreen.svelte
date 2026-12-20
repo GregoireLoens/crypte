@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
-  import * as api from "$lib/api";
+  import * as api from "#lib/api.ts";
+  import { asApiError, errorMessage } from "#lib/errors.ts";
   import Icon from "./Icon.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
 
@@ -195,7 +196,7 @@
       await setKeyFile(target);
       error = "";
     } catch (e) {
-      error = String(e);
+      error = errorMessage(e);
     }
   }
 
@@ -225,10 +226,9 @@
       localStorage.setItem(LAST_VAULT_KEY, path);
       onUnlocked();
     } catch (e) {
-      const message = String(e);
-      error = message;
-      // Le backend remonte l'erreur typée sous forme de message localisé.
-      if (mode === "create" && message.includes("existe déjà")) {
+      const commandError = asApiError(e);
+      error = commandError.message;
+      if (mode === "create" && commandError.code === "already_exists") {
         existingVault = true;
       }
       password = "";

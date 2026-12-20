@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import EntryDetail from "./EntryDetail.svelte";
-import type { EntryDetails } from "$lib/types";
+import type { EntryDetails } from "#lib/types.ts";
 
 const { copyWithAutoClear } = vi.hoisted(() => ({
   copyWithAutoClear: vi.fn(),
 }));
 
-vi.mock("$lib/clipboard", () => ({ copyWithAutoClear }));
-vi.mock("$lib/api", () => ({
+vi.mock("#lib/clipboard.ts", () => ({ copyWithAutoClear }));
+vi.mock("#lib/api.ts", () => ({
   entryTotp: vi.fn(),
 }));
 
-import { entryTotp } from "$lib/api";
+import { entryTotp } from "#lib/api.ts";
 
 const details: EntryDetails = {
   info: {

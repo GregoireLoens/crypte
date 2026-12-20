@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import EntryList from "./EntryList.svelte";
-import type { EntryInfo } from "$lib/types";
+import type { EntryInfo } from "#lib/types.ts";
 
 const entries: EntryInfo[] = [
   {

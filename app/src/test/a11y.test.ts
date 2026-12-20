@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@testing-library/svelte";
 import axe from "axe-core";
-import EntryEditor from "$lib/components/EntryEditor.svelte";
-import EntryList from "$lib/components/EntryList.svelte";
-import EntryDetail from "$lib/components/EntryDetail.svelte";
-import SettingsView from "$lib/components/SettingsView.svelte";
-import type { EntryDetails, EntryInfo, Settings, VaultStatus } from "$lib/types";
+import EntryEditor from "#lib/components/EntryEditor.svelte";
+import EntryList from "#lib/components/EntryList.svelte";
+import EntryDetail from "#lib/components/EntryDetail.svelte";
+import SettingsView from "#lib/components/SettingsView.svelte";
+import type { EntryDetails, EntryInfo, Settings, VaultStatus } from "#lib/types.ts";
 
 const api = vi.hoisted(() => ({
   entryTotp: vi.fn(),
@@ -32,12 +32,12 @@ const clipboard = vi.hoisted(() => ({
   copyWithAutoClear: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("$lib/api", () => api);
+vi.mock("#lib/api.ts", () => api);
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: dialog.open,
   save: dialog.save,
 }));
-vi.mock("$lib/clipboard", () => clipboard);
+vi.mock("#lib/clipboard.ts", () => clipboard);
 
 async function expectAccessible(container: HTMLElement) {
   const results = await axe.run(container, {

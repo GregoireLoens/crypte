@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { SCHEME_EVENT, currentScheme, setScheme } from "$lib/theme";
+  import { SCHEME_EVENT, currentScheme, setScheme } from "#lib/theme.ts";
   import Icon from "./Icon.svelte";
 
   let { class: cls = "" }: { class?: string } = $props();

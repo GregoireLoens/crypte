@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import GeneratorView from "./GeneratorView.svelte";
-import type { EntryDetails, EntryInfo } from "$lib/types";
+import type { EntryDetails, EntryInfo } from "#lib/types.ts";
 
 const api = vi.hoisted(() => ({
   generatePassword: vi.fn(),
@@ -14,8 +14,8 @@ const clipboard = vi.hoisted(() => ({
   clipboardClearSeconds: vi.fn(() => 20),
 }));
 
-vi.mock("$lib/api", () => api);
-vi.mock("$lib/clipboard", () => clipboard);
+vi.mock("#lib/api.ts", () => api);
+vi.mock("#lib/clipboard.ts", () => clipboard);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

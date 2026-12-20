@@ -5,8 +5,8 @@ import EntryEditor from "./EntryEditor.svelte";
 const api = vi.hoisted(() => ({ generatePassword: vi.fn() }));
 const clipboard = vi.hoisted(() => ({ copyWithAutoClear: vi.fn() }));
 
-vi.mock("$lib/api", () => api);
-vi.mock("$lib/clipboard", () => clipboard);
+vi.mock("#lib/api.ts", () => api);
+vi.mock("#lib/clipboard.ts", () => clipboard);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

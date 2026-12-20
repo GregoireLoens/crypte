@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import type { CustomField, EntryDraft, PasswordOptions } from "$lib/types";
-  import { generatePassword } from "$lib/api";
-  import { copyWithAutoClear } from "$lib/clipboard";
+  import type { CustomField, EntryDraft, PasswordOptions } from "#lib/types.ts";
+  import { generatePassword } from "#lib/api.ts";
+  import { errorMessage } from "#lib/errors.ts";
+  import { copyWithAutoClear } from "#lib/clipboard.ts";
   import Icon from "./Icon.svelte";
 
   let {
@@ -102,7 +103,7 @@
       generated = password;
       error = "";
     } catch (e) {
-      if (!destroyed && request === generation) error = String(e);
+      if (!destroyed && request === generation) error = errorMessage(e);
     }
   }
 
@@ -141,7 +142,7 @@
         favorite,
       });
     } catch (e) {
-      if (!destroyed) error = String(e);
+      if (!destroyed) error = errorMessage(e);
     } finally {
       if (!destroyed) busy = false;
     }

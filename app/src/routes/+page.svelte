@@ -2,7 +2,8 @@
   import { onDestroy, onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-  import * as api from "$lib/api";
+  import * as api from "#lib/api.ts";
+  import { errorMessage } from "#lib/errors.ts";
   import type {
     AuditState,
     EntryDetails,
@@ -11,18 +12,18 @@
     GroupInfo,
     Settings,
     VaultStatus,
-  } from "$lib/types";
-  import { clearClipboardNow, setClipboardClearSeconds } from "$lib/clipboard";
-  import { currentScheme, setScheme } from "$lib/theme";
-  import Icon from "$lib/components/Icon.svelte";
-  import LockScreen from "$lib/components/LockScreen.svelte";
-  import ThemeToggle from "$lib/components/ThemeToggle.svelte";
-  import EntryList from "$lib/components/EntryList.svelte";
-  import EntryDetail from "$lib/components/EntryDetail.svelte";
-  import EntryEditor from "$lib/components/EntryEditor.svelte";
-  import GeneratorView from "$lib/components/GeneratorView.svelte";
-  import SettingsView from "$lib/components/SettingsView.svelte";
-  import CommandPalette from "$lib/components/CommandPalette.svelte";
+  } from "#lib/types.ts";
+  import { clearClipboardNow, setClipboardClearSeconds } from "#lib/clipboard.ts";
+  import { currentScheme, setScheme } from "#lib/theme.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import LockScreen from "#lib/components/LockScreen.svelte";
+  import ThemeToggle from "#lib/components/ThemeToggle.svelte";
+  import EntryList from "#lib/components/EntryList.svelte";
+  import EntryDetail from "#lib/components/EntryDetail.svelte";
+  import EntryEditor from "#lib/components/EntryEditor.svelte";
+  import GeneratorView from "#lib/components/GeneratorView.svelte";
+  import SettingsView from "#lib/components/SettingsView.svelte";
+  import CommandPalette from "#lib/components/CommandPalette.svelte";
 
   type View = "vault" | "generator" | "settings";
   type Filter = "all" | "favorites" | "review" | "recent";
@@ -332,7 +333,7 @@
   });
 
   function setError(e: unknown) {
-    error = String(e);
+    error = errorMessage(e);
   }
 
   function sessionIsCurrent(token: number): boolean {
@@ -358,7 +359,7 @@
       auditState = { status: "ready", report };
     } catch (e) {
       if (!sessionIsCurrent(token) || request !== auditRequest) return;
-      auditState = { status: "error", message: String(e) };
+      auditState = { status: "error", message: errorMessage(e) };
     }
   }
 
@@ -392,7 +393,7 @@
       searchState = {
         status: "error",
         query: normalizedQuery,
-        message: String(e),
+        message: errorMessage(e),
       };
       setError(e);
     }

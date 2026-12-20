@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { EntryDetails, TotpStatus } from "$lib/types";
-  import * as api from "$lib/api";
-  import { copyWithAutoClear } from "$lib/clipboard";
+  import type { EntryDetails, TotpStatus } from "#lib/types.ts";
+  import * as api from "#lib/api.ts";
+  import { errorMessage } from "#lib/errors.ts";
+  import { copyWithAutoClear } from "#lib/clipboard.ts";
   import {
     domainFromUrl,
     initials,
     relativeDate,
     safeHttpUrl,
     toneFor,
-  } from "$lib/format";
+  } from "#lib/format.ts";
   import Icon from "./Icon.svelte";
 
   let {
@@ -76,7 +77,7 @@
       } catch (e) {
         if (!cancelled) {
           totp = null;
-          totpError = String(e);
+          totpError = errorMessage(e);
         }
       }
     };

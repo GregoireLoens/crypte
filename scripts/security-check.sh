@@ -3,12 +3,14 @@
 #
 # 1. cargo audit        — vulnérabilités connues (base RustSec)
 # 2. cargo deny check   — avis, licences, bans, sources (politique deny.toml)
-# 3. tests de sécurité  — confidentialité au repos, intégrité, permissions,
+# 3. npm audit         — vulnérabilités hautes/critiques des dépendances JS
+# 4. tests de sécurité  — confidentialité au repos, intégrité, permissions,
 #                         en-têtes KDBX malformés/KDF démesurés (tests/security.rs)
-# 4. interop KeePassXC  — si keepassxc-cli est disponible (ou KEEPASSXC_CLI)
+# 5. interop KeePassXC  — si keepassxc-cli est disponible (ou KEEPASSXC_CLI)
 #
 # Prérequis :
 #   cargo install --locked cargo-audit cargo-deny
+#   Node.js 22 + npm pour npm audit
 #   (optionnel) keepassxc-cli, rustup toolchain nightly + cargo-fuzz pour `make fuzz`
 set -euo pipefail
 
@@ -24,12 +26,16 @@ need() {
 need cargo "https://rustup.rs"
 need cargo-audit "cargo install --locked cargo-audit"
 need cargo-deny "cargo install --locked cargo-deny"
+need npm "Node.js 22 + npm (https://nodejs.org)"
 
 echo "== cargo audit (RustSec) =="
 cargo audit
 
 echo "== cargo deny check (politique deny.toml) =="
 cargo deny check
+
+echo "== npm audit (vulnérabilités hautes et critiques) =="
+npm --prefix app audit --audit-level=high
 
 echo "== tests de sécurité crypte-core =="
 cargo test -p crypte-core --test security

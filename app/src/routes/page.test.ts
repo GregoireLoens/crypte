@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import Page from "./+page.svelte";
-import type { EntryDetails, EntryInfo, GroupInfo, VaultStatus } from "$lib/types";
+import type { EntryDetails, EntryInfo, GroupInfo, VaultStatus } from "#lib/types.ts";
 
 const api = vi.hoisted(() => ({
   vaultStatus: vi.fn(),
@@ -59,8 +59,8 @@ const windowApi = vi.hoisted(() => ({
   getCurrentWindow: vi.fn(),
 }));
 
-vi.mock("$lib/api", () => api);
-vi.mock("$lib/clipboard", () => clipboard);
+vi.mock("#lib/api.ts", () => api);
+vi.mock("#lib/clipboard.ts", () => clipboard);
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: dialog.open,
   save: dialog.save,

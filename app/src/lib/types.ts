@@ -138,3 +138,19 @@ export type AuditState =
   | { status: "loading" }
   | { status: "ready"; report: AuditReport }
   | { status: "error"; message: string };
+
+export type CommandErrorCode =
+  | "locked"
+  | "invalid_input"
+  | "invalid_uuid"
+  | "not_found"
+  | "already_exists"
+  | "wrong_key"
+  | "no_backup"
+  | "io"
+  | "internal";
+
+export interface CommandError {
+  code: CommandErrorCode;
+  message: string;
+}

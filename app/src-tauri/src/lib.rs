@@ -22,7 +22,11 @@ use crypte_core::vault::{
     BackupInfo, Credentials, EntryDetails, EntryDraft, EntryInfo, GroupInfo, TotpStatus, Vault,
 };
 
-type CmdResult<T> = std::result::Result<T, String>;
+pub mod error;
+
+use error::CommandError;
+
+type CmdResult<T> = std::result::Result<T, CommandError>;
 
 /// État de l'application : un coffre ouvert, ou rien.
 #[derive(Default)]
@@ -66,10 +70,14 @@ impl Default for Settings {
 impl Settings {
     fn validate(&self) -> CmdResult<()> {
         if !(5..=120).contains(&self.clipboard_clear_seconds) {
-            return Err("délai presse-papiers hors limites (5 à 120 s)".to_string());
+            return Err(CommandError::invalid_input(
+                "délai presse-papiers hors limites (5 à 120 s)",
+            ));
         }
         if self.auto_lock_minutes > 240 {
-            return Err("verrouillage automatique hors limites (0 à 240 min)".to_string());
+            return Err(CommandError::invalid_input(
+                "verrouillage automatique hors limites (0 à 240 min)",
+            ));
         }
         Ok(())
     }
@@ -83,22 +91,23 @@ impl Settings {
 
 const SETTINGS_FILE: &str = "settings.json";
 
-fn to_string<E: std::fmt::Display>(e: E) -> String {
-    e.to_string()
-}
-
 /// Accès au coffre ouvert, erreur si verrouillé.
 fn with_vault<F, T>(state: State<'_, AppState>, f: F) -> CmdResult<T>
 where
     F: FnOnce(&mut Vault) -> CmdResult<T>,
 {
-    let mut guard = state.vault.lock().map_err(to_string)?;
-    let vault = guard.as_mut().ok_or("coffre non ouvert")?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|e| CommandError::internal(e.to_string()))?;
+    let vault = guard
+        .as_mut()
+        .ok_or_else(|| CommandError::locked("coffre non ouvert"))?;
     f(vault)
 }
 
 fn parse_uuid(s: &str) -> CmdResult<Uuid> {
-    Uuid::parse_str(s).map_err(|e| format!("uuid invalide : {e}"))
+    Uuid::parse_str(s).map_err(CommandError::from)
 }
 
 // -- Dernier coffre ouvert -------------------------------------------------
@@ -197,10 +206,10 @@ fn read_settings(file: &Path) -> Settings {
 
 fn write_settings(file: &Path, settings: &Settings) -> CmdResult<()> {
     if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent).map_err(to_string)?;
+        std::fs::create_dir_all(parent).map_err(CommandError::from)?;
     }
-    let json = serde_json::to_string_pretty(settings).map_err(to_string)?;
-    write_private_file(file, json.as_bytes()).map_err(to_string)
+    let json = serde_json::to_string_pretty(settings).map_err(CommandError::from)?;
+    write_private_file(file, json.as_bytes()).map_err(CommandError::from)
 }
 
 /// Chemin du dernier coffre ouvert, à présélectionner au lancement.
@@ -263,13 +272,13 @@ fn keyfile_for_vault(app: AppHandle, vault: String) -> CmdResult<Option<String>>
 /// Vérifie qu'un fichier clé est lisible et non vide (feedback UI immédiat).
 #[tauri::command]
 fn keyfile_check(path: String) -> CmdResult<()> {
-    KeyFile::load(&path).map(|_| ()).map_err(to_string)
+    KeyFile::load(&path).map(|_| ()).map_err(CommandError::from)
 }
 
 /// Génère un fichier clé (32 octets aléatoires, format KeePass) sur disque.
 #[tauri::command]
 fn keyfile_generate(path: String) -> CmdResult<()> {
-    generate_keyfile(&path).map_err(to_string)
+    generate_keyfile(&path).map_err(CommandError::from)
 }
 
 /// Construit les credentials d'un coffre à partir de ce que l'UI fournit :
@@ -280,11 +289,13 @@ fn build_credentials(password: &str, keyfile_path: Option<&str>) -> CmdResult<Cr
         credentials = credentials.with_password(SecretString::from(password.to_string()));
     }
     if let Some(keyfile_path) = keyfile_path.filter(|p| !p.trim().is_empty()) {
-        let keyfile = KeyFile::load(keyfile_path).map_err(to_string)?;
+        let keyfile = KeyFile::load(keyfile_path).map_err(CommandError::from)?;
         credentials = credentials.with_keyfile(keyfile);
     }
     if credentials.is_empty() {
-        return Err("mot de passe et/ou fichier clé requis".to_string());
+        return Err(CommandError::invalid_input(
+            "mot de passe et/ou fichier clé requis",
+        ));
     }
     Ok(credentials)
 }
@@ -321,7 +332,10 @@ fn finish_open(
     // Association par coffre : un coffre ouvert sans fichier clé oublie
     // l'ancienne association (jamais de fichier clé hérité d'un autre coffre).
     remember_keyfile(app, &status);
-    *state.vault.lock().map_err(to_string)? = Some(vault);
+    *state
+        .vault
+        .lock()
+        .map_err(|e| CommandError::internal(e.to_string()))? = Some(vault);
     Ok(status)
 }
 
@@ -338,7 +352,7 @@ fn vault_create(
 ) -> CmdResult<VaultStatus> {
     let credentials = build_credentials(&password, keyfile.as_deref())?;
     let vault = Vault::create_with(&path, credentials)
-        .map_err(|e| crypte_core::error::context_path(&e, Path::new(&path)))?;
+        .map_err(|e| CommandError::from(e).with_path(Path::new(&path)))?;
     finish_open(&app, state, vault)
 }
 
@@ -353,14 +367,17 @@ fn vault_open(
 ) -> CmdResult<VaultStatus> {
     let credentials = build_credentials(&password, keyfile.as_deref())?;
     let vault = Vault::open_with(&path, credentials)
-        .map_err(|e| crypte_core::error::context_path(&e, Path::new(&path)))?;
+        .map_err(|e| CommandError::from(e).with_path(Path::new(&path)))?;
     finish_open(&app, state, vault)
 }
 
 /// Verrouille : drop le coffre (mot de passe maître zéroïsé).
 #[tauri::command]
 fn vault_lock(state: State<'_, AppState>) -> CmdResult<()> {
-    *state.vault.lock().map_err(to_string)? = None;
+    *state
+        .vault
+        .lock()
+        .map_err(|e| CommandError::internal(e.to_string()))? = None;
     Ok(())
 }
 
@@ -368,7 +385,7 @@ fn vault_lock(state: State<'_, AppState>) -> CmdResult<()> {
 #[tauri::command]
 fn vault_save(state: State<'_, AppState>) -> CmdResult<VaultStatus> {
     with_vault(state, |vault| {
-        vault.save().map_err(to_string)?;
+        vault.save().map_err(CommandError::from)?;
         Ok(status_of(vault))
     })
 }
@@ -376,7 +393,10 @@ fn vault_save(state: State<'_, AppState>) -> CmdResult<VaultStatus> {
 /// Statut du coffre courant (`None` si verrouillé).
 #[tauri::command]
 fn vault_status(state: State<'_, AppState>) -> CmdResult<Option<VaultStatus>> {
-    let guard = state.vault.lock().map_err(to_string)?;
+    let guard = state
+        .vault
+        .lock()
+        .map_err(|e| CommandError::internal(e.to_string()))?;
     Ok(guard.as_ref().map(status_of))
 }
 
@@ -393,11 +413,16 @@ fn vault_rekey(
     delete_snapshots: bool,
 ) -> CmdResult<VaultStatus> {
     let credentials = build_credentials(&password, keyfile.as_deref())?;
-    let mut guard = state.vault.lock().map_err(to_string)?;
-    let vault = guard.as_mut().ok_or("coffre non ouvert")?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|e| CommandError::internal(e.to_string()))?;
+    let vault = guard
+        .as_mut()
+        .ok_or_else(|| CommandError::locked("coffre non ouvert"))?;
     vault
         .rekey_with_options(credentials, delete_snapshots)
-        .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+        .map_err(|e| CommandError::from(e).with_path(vault.path()))?;
     let status = status_of(vault);
     drop(guard);
     remember_keyfile(&app, &status);
@@ -410,7 +435,7 @@ fn vault_restore_backup(state: State<'_, AppState>) -> CmdResult<VaultStatus> {
     with_vault(state, |vault| {
         vault
             .restore_backup()
-            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+            .map_err(|e| CommandError::from(e).with_path(vault.path()))?;
         Ok(status_of(vault))
     })
 }
@@ -423,11 +448,11 @@ fn vault_backup_create(state: State<'_, AppState>) -> CmdResult<BackupInfo> {
         if vault.is_dirty() {
             vault
                 .save()
-                .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+                .map_err(|e| CommandError::from(e).with_path(vault.path()))?;
         }
         vault
             .create_backup()
-            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))
+            .map_err(|e| CommandError::from(e).with_path(vault.path()))
     })
 }
 
@@ -443,7 +468,7 @@ fn vault_backup_restore(state: State<'_, AppState>, name: String) -> CmdResult<V
     with_vault(state, |vault| {
         vault
             .restore_backup_file(&name)
-            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+            .map_err(|e| CommandError::from(e).with_path(vault.path()))?;
         Ok(status_of(vault))
     })
 }
@@ -454,7 +479,7 @@ fn vault_backup_delete(state: State<'_, AppState>, name: String) -> CmdResult<Ve
     with_vault(state, |vault| {
         vault
             .delete_backup_file(&name)
-            .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+            .map_err(|e| CommandError::from(e).with_path(vault.path()))?;
         Ok(vault.list_backups())
     })
 }
@@ -469,9 +494,11 @@ fn vault_audit(state: State<'_, AppState>) -> CmdResult<AuditReport> {
 #[tauri::command]
 fn vault_export(state: State<'_, AppState>, path: String, format: String) -> CmdResult<usize> {
     with_vault(state, |vault| match format.to_ascii_lowercase().as_str() {
-        "json" => write_export_json(vault, &path).map_err(to_string),
-        "csv" => write_export_csv(vault, &path).map_err(to_string),
-        other => Err(format!("format d'export inconnu : {other}")),
+        "json" => write_export_json(vault, &path).map_err(CommandError::from),
+        "csv" => write_export_csv(vault, &path).map_err(CommandError::from),
+        other => Err(CommandError::invalid_input(format!(
+            "format d'export inconnu : {other}"
+        ))),
     })
 }
 
@@ -486,13 +513,17 @@ fn vault_import(
         let report = match format.to_ascii_lowercase().as_str() {
             "json" => read_import_json(vault, &path),
             "csv" => read_import_csv(vault, &path),
-            other => return Err(format!("format d'import inconnu : {other}")),
+            other => {
+                return Err(CommandError::invalid_input(format!(
+                    "format d'import inconnu : {other}"
+                )))
+            }
         }
-        .map_err(to_string)?;
+        .map_err(CommandError::from)?;
         if report.imported > 0 {
             vault
                 .save()
-                .map_err(|e| crypte_core::error::context_path(&e, vault.path()))?;
+                .map_err(|e| CommandError::from(e).with_path(vault.path()))?;
         }
         Ok(report)
     })
@@ -511,7 +542,7 @@ fn settings_get(app: AppHandle) -> CmdResult<Settings> {
 fn settings_update(app: AppHandle, settings: Settings) -> CmdResult<Settings> {
     settings.validate()?;
     let file = config_file(&app, SETTINGS_FILE)
-        .ok_or_else(|| "dossier de configuration indisponible".to_string())?;
+        .ok_or_else(|| CommandError::internal("dossier de configuration indisponible"))?;
     write_settings(&file, &settings)?;
     Ok(settings)
 }
@@ -525,19 +556,23 @@ fn groups_list(state: State<'_, AppState>) -> CmdResult<Vec<GroupInfo>> {
 
 #[tauri::command]
 fn group_create(state: State<'_, AppState>, path: String) -> CmdResult<()> {
-    with_vault(state, |vault| vault.create_group(&path).map_err(to_string))
+    with_vault(state, |vault| {
+        vault.create_group(&path).map_err(CommandError::from)
+    })
 }
 
 #[tauri::command]
 fn group_rename(state: State<'_, AppState>, path: String, name: String) -> CmdResult<()> {
     with_vault(state, |vault| {
-        vault.rename_group(&path, &name).map_err(to_string)
+        vault.rename_group(&path, &name).map_err(CommandError::from)
     })
 }
 
 #[tauri::command]
 fn group_delete(state: State<'_, AppState>, path: String) -> CmdResult<()> {
-    with_vault(state, |vault| vault.delete_group(&path).map_err(to_string))
+    with_vault(state, |vault| {
+        vault.delete_group(&path).map_err(CommandError::from)
+    })
 }
 
 // -- Entrées ------------------------------------------------------------------
@@ -555,13 +590,13 @@ fn entries_search(state: State<'_, AppState>, query: String) -> CmdResult<Vec<En
 #[tauri::command]
 fn entry_get(state: State<'_, AppState>, uuid: String) -> CmdResult<EntryDetails> {
     let uuid = parse_uuid(&uuid)?;
-    with_vault(state, |vault| vault.entry(uuid).map_err(to_string))
+    with_vault(state, |vault| vault.entry(uuid).map_err(CommandError::from))
 }
 
 #[tauri::command]
 fn entry_add(state: State<'_, AppState>, group: String, draft: EntryDraft) -> CmdResult<String> {
     with_vault(state, |vault| {
-        let uuid = vault.add_entry(&group, draft).map_err(to_string)?;
+        let uuid = vault.add_entry(&group, draft).map_err(CommandError::from)?;
         Ok(uuid.to_string())
     })
 }
@@ -570,7 +605,7 @@ fn entry_add(state: State<'_, AppState>, group: String, draft: EntryDraft) -> Cm
 fn entry_update(state: State<'_, AppState>, uuid: String, draft: EntryDraft) -> CmdResult<()> {
     let uuid = parse_uuid(&uuid)?;
     with_vault(state, |vault| {
-        vault.update_entry(uuid, draft).map_err(to_string)
+        vault.update_entry(uuid, draft).map_err(CommandError::from)
     })
 }
 
@@ -578,21 +613,23 @@ fn entry_update(state: State<'_, AppState>, uuid: String, draft: EntryDraft) -> 
 fn entry_move(state: State<'_, AppState>, uuid: String, group: String) -> CmdResult<()> {
     let uuid = parse_uuid(&uuid)?;
     with_vault(state, |vault| {
-        vault.move_entry(uuid, &group).map_err(to_string)
+        vault.move_entry(uuid, &group).map_err(CommandError::from)
     })
 }
 
 #[tauri::command]
 fn entry_delete(state: State<'_, AppState>, uuid: String) -> CmdResult<()> {
     let uuid = parse_uuid(&uuid)?;
-    with_vault(state, |vault| vault.delete_entry(uuid).map_err(to_string))
+    with_vault(state, |vault| {
+        vault.delete_entry(uuid).map_err(CommandError::from)
+    })
 }
 
 /// Code TOTP courant d'une entrée.
 #[tauri::command]
 fn entry_totp(state: State<'_, AppState>, uuid: String) -> CmdResult<TotpStatus> {
     let uuid = parse_uuid(&uuid)?;
-    with_vault(state, |vault| vault.totp(uuid).map_err(to_string))
+    with_vault(state, |vault| vault.totp(uuid).map_err(CommandError::from))
 }
 
 /// Restaure une version historique d'une entrée.
@@ -604,8 +641,10 @@ fn entry_restore_history(
 ) -> CmdResult<EntryDetails> {
     let uuid = parse_uuid(&uuid)?;
     with_vault(state, |vault| {
-        vault.restore_history(uuid, index).map_err(to_string)?;
-        vault.entry(uuid).map_err(to_string)
+        vault
+            .restore_history(uuid, index)
+            .map_err(CommandError::from)?;
+        vault.entry(uuid).map_err(CommandError::from)
     })
 }
 
@@ -618,17 +657,23 @@ fn entry_attachment_add(
     source_path: String,
 ) -> CmdResult<EntryDetails> {
     let uuid = parse_uuid(&uuid)?;
-    let metadata = std::fs::metadata(&source_path).map_err(to_string)?;
+    let metadata = std::fs::metadata(&source_path).map_err(CommandError::from)?;
     if !metadata.is_file() {
-        return Err("la source de la pièce jointe n'est pas un fichier".to_string());
+        return Err(CommandError::invalid_input(
+            "la source de la pièce jointe n'est pas un fichier",
+        ));
     }
     if metadata.len() > 25 * 1024 * 1024 {
-        return Err("pièce jointe trop volumineuse (max 25 Mio)".to_string());
+        return Err(CommandError::invalid_input(
+            "pièce jointe trop volumineuse (max 25 Mio)",
+        ));
     }
-    let data = std::fs::read(&source_path).map_err(to_string)?;
+    let data = std::fs::read(&source_path).map_err(CommandError::from)?;
     with_vault(state, |vault| {
-        vault.add_attachment(uuid, &name, data).map_err(to_string)?;
-        vault.entry(uuid).map_err(to_string)
+        vault
+            .add_attachment(uuid, &name, data)
+            .map_err(CommandError::from)?;
+        vault.entry(uuid).map_err(CommandError::from)
     })
 }
 
@@ -642,8 +687,10 @@ fn entry_attachment_export(
 ) -> CmdResult<()> {
     let uuid = parse_uuid(&uuid)?;
     with_vault(state, |vault| {
-        let data = vault.attachment_data(uuid, &name).map_err(to_string)?;
-        write_private_file(&target_path, &data).map_err(to_string)
+        let data = vault
+            .attachment_data(uuid, &name)
+            .map_err(CommandError::from)?;
+        write_private_file(&target_path, &data).map_err(CommandError::from)
     })
 }
 
@@ -656,8 +703,10 @@ fn entry_attachment_remove(
 ) -> CmdResult<EntryDetails> {
     let uuid = parse_uuid(&uuid)?;
     with_vault(state, |vault| {
-        vault.remove_attachment(uuid, &name).map_err(to_string)?;
-        vault.entry(uuid).map_err(to_string)
+        vault
+            .remove_attachment(uuid, &name)
+            .map_err(CommandError::from)?;
+        vault.entry(uuid).map_err(CommandError::from)
     })
 }
 
@@ -667,7 +716,7 @@ fn entry_attachment_remove(
 /// au presse-papiers (auto-effacement géré côté frontend).
 #[tauri::command]
 fn generate(options: PasswordOptions) -> CmdResult<String> {
-    let pw = generate_password(&options).map_err(to_string)?;
+    let pw = generate_password(&options).map_err(CommandError::from)?;
     Ok(pw.expose_secret().to_string())
 }
 
@@ -725,6 +774,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::CommandErrorCode;
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("crypte-{tag}-{}", std::process::id()));
@@ -840,12 +890,22 @@ mod tests {
             clipboard_clear_seconds: 2,
             ..Settings::default()
         };
-        assert!(bad_clipboard.validate().is_err());
+        let error = bad_clipboard.validate().unwrap_err();
+        assert_eq!(error.code, CommandErrorCode::InvalidInput);
+        assert_eq!(
+            error.message,
+            "délai presse-papiers hors limites (5 à 120 s)"
+        );
         let bad_auto_lock = Settings {
             auto_lock_minutes: 999,
             ..Settings::default()
         };
-        assert!(bad_auto_lock.validate().is_err());
+        let error = bad_auto_lock.validate().unwrap_err();
+        assert_eq!(error.code, CommandErrorCode::InvalidInput);
+        assert_eq!(
+            error.message,
+            "verrouillage automatique hors limites (0 à 240 min)"
+        );
 
         let clamped = bad_auto_lock.clamped();
         assert_eq!(clamped.auto_lock_minutes, 240);
@@ -886,9 +946,20 @@ mod tests {
     }
 
     #[test]
+    fn invalid_uuid_has_a_dedicated_code() {
+        let error = parse_uuid("pas-un-uuid").unwrap_err();
+        assert_eq!(error.code, CommandErrorCode::InvalidUuid);
+        assert!(error.message.starts_with("uuid invalide : "));
+    }
+
+    #[test]
     fn credentials_require_password_or_keyfile() {
-        assert!(build_credentials("", None).is_err());
-        assert!(build_credentials("", Some("  ")).is_err());
+        let error = build_credentials("", None).unwrap_err();
+        assert_eq!(error.code, CommandErrorCode::InvalidInput);
+        assert_eq!(error.message, "mot de passe et/ou fichier clé requis");
+
+        let error = build_credentials("", Some("  ")).unwrap_err();
+        assert_eq!(error.code, CommandErrorCode::InvalidInput);
 
         let pw_only = build_credentials("master-pw", None).unwrap();
         assert!(pw_only.has_password() && pw_only.keyfile().is_none());
@@ -899,8 +970,10 @@ mod tests {
         let key_only = build_credentials("", Some(keyfile.to_str().unwrap())).unwrap();
         assert!(!key_only.has_password() && key_only.keyfile().is_some());
 
-        // Fichier clé inexistant → erreur explicite.
-        assert!(build_credentials("", Some(dir.join("absent.key").to_str().unwrap())).is_err());
+        // Fichier clé inexistant → erreur d'E/S explicite.
+        let error =
+            build_credentials("", Some(dir.join("absent.key").to_str().unwrap())).unwrap_err();
+        assert_eq!(error.code, CommandErrorCode::Io);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

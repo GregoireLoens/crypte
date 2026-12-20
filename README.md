@@ -17,6 +17,7 @@
 - **Licence** : [MITNC-1.0](LICENSE), avec des exclusions et obligations spécifiques à lire avant réutilisation.
 
 Guide d’utilisation détaillé : [docs/UTILISATION.md](docs/UTILISATION.md).
+Architecture et contrats techniques : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Interface et design system synchronisés avec le projet OpenDesign
 « crypte design » (tokens Material 3, logos, polices et composants communs) :
@@ -129,7 +130,7 @@ make check      # fmt + clippy + tests Rust + tests UI + svelte-check + tests d'
 make test       # tests Rust uniquement (dont sécurité, fonctionnels, perf, UI Vitest à part)
 make test-ui    # tests UI : Vitest + Testing Library + axe-core
 cargo test -p crypte-core   # cœur Rust seul
-make security   # cargo audit + cargo deny + tests sécurité + interop KeePassXC
+make security   # audits Rust/npm + cargo deny + tests sécurité + interop KeePassXC
 make interop    # échange KDBX avec KeePassXC (keepassxc-cli requis)
 make fuzz       # fuzzing KDBX (nightly + cargo-fuzz, FUZZ_SECONDS=60)
 make sbom       # SBOM CycloneDX dans dist/ (cargo-cyclonedx requis)

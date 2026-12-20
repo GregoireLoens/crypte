@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { EntryInfo } from "$lib/types";
-  import { domainFromUrl, initials, toneFor } from "$lib/format";
+  import type { EntryInfo } from "#lib/types.ts";
+  import { domainFromUrl, initials, toneFor } from "#lib/format.ts";
   import Icon from "./Icon.svelte";
 
   let {

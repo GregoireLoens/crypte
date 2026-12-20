@@ -6,11 +6,11 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  plugins: [svelte({ preprocess: vitePreprocess() })],
+  plugins: [svelte({ configFile: false, preprocess: vitePreprocess() })],
   resolve: {
     conditions: ["browser"],
     alias: {
-      $lib: path.resolve(root, "src/lib"),
+      "#lib": path.resolve(root, "src/lib"),
     },
   },
   test: {

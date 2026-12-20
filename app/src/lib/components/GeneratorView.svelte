@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { EntryInfo, EntryDraft, PasswordOptions } from "$lib/types";
-  import * as api from "$lib/api";
-  import { clipboardClearSeconds, copyWithAutoClear } from "$lib/clipboard";
+  import type { EntryInfo, EntryDraft, PasswordOptions } from "#lib/types.ts";
+  import * as api from "#lib/api.ts";
+  import { errorMessage } from "#lib/errors.ts";
+  import { clipboardClearSeconds, copyWithAutoClear } from "#lib/clipboard.ts";
   import Icon from "./Icon.svelte";
 
   let {
@@ -86,7 +87,7 @@
       generated = password;
     } catch (e) {
       if (!destroyed && request === generation) {
-        onnotify(String(e), { icon: "error", error: true });
+        onnotify(errorMessage(e), { icon: "error", error: true });
       }
     }
   }
@@ -162,7 +163,7 @@
       });
     } catch (e) {
       if (!destroyed && request === applyGeneration) {
-        onnotify(String(e), { icon: "error", error: true });
+        onnotify(errorMessage(e), { icon: "error", error: true });
       }
     } finally {
       if (!destroyed && request === applyGeneration) busy = false;

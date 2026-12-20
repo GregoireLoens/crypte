@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import SettingsView from "./SettingsView.svelte";
-import type { AuditReport, AuditState, Settings, VaultStatus } from "$lib/types";
+import type { AuditReport, AuditState, Settings, VaultStatus } from "#lib/types.ts";
 
 const api = vi.hoisted(() => ({
   settingsUpdate: vi.fn(),
@@ -22,7 +22,7 @@ const dialog = vi.hoisted(() => ({
   save: vi.fn(),
 }));
 
-vi.mock("$lib/api", () => api);
+vi.mock("#lib/api.ts", () => api);
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: dialog.open,
   save: dialog.save,
