@@ -5,6 +5,12 @@ import { Browser } from "./client.ts";
 
 const browser = () => new Browser({} as unknown as Client);
 
+function staleElementError(): Error {
+  const error = new Error("WebDriverError: nœud remplacé");
+  error.name = "stale element reference";
+  return error;
+}
+
 describe("Browser.waitUntil", () => {
   it("réessaie une référence d'élément périmée", async () => {
     let attempts = 0;
@@ -13,7 +19,7 @@ describe("Browser.waitUntil", () => {
       async () => {
         attempts += 1;
         if (attempts === 1) {
-          throw new Error("stale element reference: nœud remplacé");
+          throw staleElementError();
         }
         return true;
       },
@@ -42,7 +48,7 @@ describe("Browser.waitUntil", () => {
     await expect(
       browser().waitUntil(
         async () => {
-          throw new Error("stale element reference");
+          throw staleElementError();
         },
         { timeout: 20, interval: 1, timeoutMsg: "élément toujours absent" },
       ),

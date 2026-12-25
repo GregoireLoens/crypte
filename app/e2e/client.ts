@@ -17,7 +17,9 @@ type WaitOptions = {
 
 function isStaleElementError(error: unknown): boolean {
   return (
-    error instanceof Error && error.message.includes("stale element reference")
+    error instanceof Error &&
+    (error.name === "stale element reference" ||
+      error.message.includes("stale element reference"))
   );
 }
 
