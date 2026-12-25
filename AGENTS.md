@@ -134,7 +134,7 @@ Les tokens et logos viennent du projet OpenDesign **« crypte design »**
 - Les logos de `app/static/logo/` sont des copies de `assets/logo/` du projet
   OpenDesign ; après mise à jour, régénérer les icônes Tauri :
   `cd app && npm run tauri -- icon <chemin absolu>/crypte-icon-1024.png`
-  (supprimer ensuite `icons/android/` et `icons/ios/`, inutiles en desktop).
+  (supprimer ensuite les icônes générées pour les plateformes non desktop).
 - `app/src/app.css` contient les primitives communes (boutons, champs, chips…) :
   ne pas dupliquer un composant déjà défini, s'aligner sur la charte. Les styles
   propres à un écran restent scopés dans son composant Svelte.
