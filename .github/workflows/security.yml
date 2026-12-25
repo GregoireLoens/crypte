@@ -8,7 +8,8 @@ name: Security
 
 on:
   push:
-    branches: [main]
+    # Vérifier aussi les pushes directs sur les branches de travail.
+    branches: ["**"]
   pull_request:
   schedule:
     # Rattrape les nouveaux avis RustSec même sans changement de code.

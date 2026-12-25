@@ -57,6 +57,13 @@ cargo bench -p crypte-core --bench vault_bench  # mesures 5 000 entrées
 clippy, zéro erreur svelte-check, tous les tests verts). Ne jamais committer un
 `make check` rouge.
 
+**Pipeline GitHub toujours verte** : `make check` ne remplace pas les checks
+distants. Après chaque push, identifier le run du commit avec
+`gh run list --branch <branche>` puis l'inspecter avec `gh run view <id>`.
+Ne jamais merger ou déclarer un changement livré avec une pipeline rouge,
+incomplète ou sans checks : corriger la cause, relancer le workflow et vérifier
+qu'il est vert. Ne jamais désactiver un contrôle pour masquer un échec.
+
 ## 4. Versionnement
 
 La version est déclarée à **quatre endroits** qui doivent rester synchronisés :
@@ -84,8 +91,9 @@ Procédure obligatoire, dans cet ordre :
 4. `git push origin main`.
 5. `git tag vX.Y.Z` sur le commit poussé (tag **léger**, comme l'historique),
    puis `git push origin vX.Y.Z`.
-6. Vérifier que le workflow **Release** se déclenche et réussit :
-   `gh run list --workflow=release.yml --limit 1` puis `gh run view <id>`.
+6. Vérifier que les workflows **Security** et **Release** se déclenchent et
+   réussissent : `gh run list --workflow=security.yml --limit 1`,
+   `gh run list --workflow=release.yml --limit 1`, puis `gh run view <id>`.
 7. Vérifier la release : `gh release list --limit 3` (le tag doit y figurer).
 
 Le tag `vX.Y.Z` **déclenche** `.github/workflows/release.yml`, qui construit
