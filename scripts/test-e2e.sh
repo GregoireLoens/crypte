@@ -2,7 +2,7 @@
 # E2E natif Linux : vrai binaire Tauri debug + tauri-driver + WebKitWebDriver.
 #
 # Ce script n'installe rien. Dépendance JS unique attendue (manuel) :
-#   npm --prefix app install --save-dev --save-exact webdriverio@10.2.0
+#   npm --prefix app install --save-dev --save-exact webdriver@10.2.0
 # Driver Rust attendu (manuel) :
 #   cargo install tauri-driver --version 2.2.0 --locked
 # CI sans display (manuel, après installation de xvfb et webkit2gtk-driver) :
@@ -46,7 +46,7 @@ need_command() {
 
 [[ "$(uname -s)" == "Linux" ]] || fail "ce harnais natif cible uniquement Linux."
 
-need_command "Node.js" "node" "Installez une version compatible avec webdriverio 10.2.0."
+need_command "Node.js" "node" "Installez une version compatible avec webdriver 10.2.0."
 NODE_BIN="$RESOLVED"
 need_command "npm" "npm" "npm est requis pour les dépendances déjà verrouillées."
 NPM_BIN="$RESOLVED"
@@ -59,7 +59,7 @@ need_command "WebKitWebDriver" "${WEBKIT_WEB_DRIVER:-WebKitWebDriver}" \
   "Installez le paquet webkit2gtk-driver de votre distribution (ou WEBKIT_WEB_DRIVER=/chemin/absolu)."
 WEBKIT_DRIVER_BIN="$RESOLVED"
 
-# Mêmes plages que le champ `engines` de webdriverio 10.2.0.
+# Mêmes plages que le champ `engines` de webdriver 10.2.0.
 if ! "$NODE_BIN" -e '
   const [major, minor, patch] = process.versions.node.split(".").map(Number);
   const atLeast = (a, b, c) => major > a || (major === a && (minor > b || (minor === b && patch >= c)));
@@ -68,28 +68,28 @@ if ! "$NODE_BIN" -e '
     (major === 26 && atLeast(26, 12, 1));
   process.exit(supported ? 0 : 1);
 '; then
-  fail "Node $("$NODE_BIN" -p 'process.versions.node') est incompatible avec webdriverio 10.2.0 ; utilisez Node 22.23.4+, 24.22.1+ ou 26.12.1+ dans la branche majeure correspondante."
+  fail "Node $("$NODE_BIN" -p 'process.versions.node') est incompatible avec webdriver 10.2.0 ; utilisez Node 22.23.4+, 24.22.1+ ou 26.12.1+ dans la branche majeure correspondante."
 fi
 
 MISSING_BASE=0
-MISSING_WDIO=0
+MISSING_WEBDRIVER=0
 [[ -x "$APP_DIR/node_modules/.bin/tauri" ]] || MISSING_BASE=1
 [[ -f "$APP_DIR/node_modules/vitest/vitest.mjs" ]] || MISSING_BASE=1
-[[ -f "$APP_DIR/node_modules/webdriverio/package.json" ]] || MISSING_WDIO=1
-if ((MISSING_BASE || MISSING_WDIO)); then
+[[ -f "$APP_DIR/node_modules/webdriver/package.json" ]] || MISSING_WEBDRIVER=1
+if ((MISSING_BASE || MISSING_WEBDRIVER)); then
   echo "Erreur E2E : dépendances JS absentes ; aucune installation automatique ne sera tentée." >&2
   if ((MISSING_BASE)); then
     echo "  Manuel : npm --prefix \"$APP_DIR\" ci" >&2
   fi
-  if ((MISSING_WDIO)); then
-    echo "  Manuel : npm --prefix \"$APP_DIR\" install --save-dev --save-exact webdriverio@10.2.0" >&2
+  if ((MISSING_WEBDRIVER)); then
+    echo "  Manuel : npm --prefix \"$APP_DIR\" install --save-dev --save-exact webdriver@10.2.0" >&2
   fi
   exit 1
 fi
 
-WDIO_VERSION="$(CRYPTE_WDIO_PACKAGE="$APP_DIR/node_modules/webdriverio/package.json" "$NODE_BIN" -p 'require(process.env.CRYPTE_WDIO_PACKAGE).version')"
-[[ "$WDIO_VERSION" == "10.2.0" ]] || fail \
-  "webdriverio $WDIO_VERSION détecté ; la version testée est 10.2.0. Manuel : npm --prefix \"$APP_DIR\" install --save-dev --save-exact webdriverio@10.2.0"
+WEBDRIVER_VERSION="$(CRYPTE_WEBDRIVER_PACKAGE="$APP_DIR/node_modules/webdriver/package.json" "$NODE_BIN" -p 'require(process.env.CRYPTE_WEBDRIVER_PACKAGE).version')"
+[[ "$WEBDRIVER_VERSION" == "10.2.0" ]] || fail \
+  "webdriver $WEBDRIVER_VERSION détecté ; la version testée est 10.2.0. Manuel : npm --prefix \"$APP_DIR\" install --save-dev --save-exact webdriver@10.2.0"
 
 if [[ -z "${DISPLAY:-}" ]]; then
   if command -v xvfb-run >/dev/null 2>&1; then

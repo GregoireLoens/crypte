@@ -12,8 +12,8 @@ export default defineConfig({
     environment: "node",
     include: ["e2e/**/*.test.ts"],
     pool: "forks",
-    // Équivalent du maxInstances=1 de WebdriverIO : un seul worker, un seul
-    // fichier à la fois et aucun test concurrent (ports et display partagés).
+    // Un seul worker, un seul fichier à la fois et aucun test concurrent
+    // (ports et display partagés).
     maxWorkers: 1,
     fileParallelism: false,
     maxConcurrency: 1,

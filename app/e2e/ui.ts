@@ -1,6 +1,4 @@
-import { Key, type Browser } from "webdriverio";
-
-type Element = WebdriverIO.Element;
+import { Key, type Browser, type Element } from "./client.ts";
 
 // WebKitGTK renvoie parfois une chaîne vide via l'endpoint `getText`.
 // `execute` lit le même texte dans la WebView et reste fiable avec Tauri.

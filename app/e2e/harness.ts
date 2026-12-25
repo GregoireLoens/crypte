@@ -13,12 +13,11 @@ import {
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { remote, type Browser } from "webdriverio";
+import { remote, type Browser, type Capabilities } from "./client.ts";
 
 import { e2eConfig, fixture, fixtureSecrets } from "./config.ts";
 
-// Seule dépendance JS ajoutée pour ce harnais (installation manuelle) :
-//   npm --prefix app install --save-dev --save-exact webdriverio@10.2.0
+// Client W3C léger, sans les dépendances de haut niveau inutiles.
 // Sous une CI Linux sans display :
 //   xvfb-run -a -s "-screen 0 1400x1000x24" ./scripts/test-e2e.sh
 
@@ -28,9 +27,9 @@ export interface E2ESession {
   close(): Promise<void>;
 }
 
-// Extension consommée par tauri-driver, absente des types du paquet WebdriverIO
+// Extension consommée par tauri-driver, absente des types du client webdriver
 // de base (le service @wdio/tauri-service n'est volontairement pas requis).
-type TauriCapabilities = WebdriverIO.Capabilities & {
+type TauriCapabilities = Capabilities & {
   "tauri:options": {
     application: string;
     args: string[];
@@ -310,7 +309,7 @@ class NativeSession implements E2ESession {
       await waitForDriver(child, port, () => spawnError, () => session.driverOutput);
 
       const capabilities: TauriCapabilities = {
-        // WebdriverIO 9+ demande BiDi automatiquement. WebKitWebDriver des
+        // Le client webdriver demande BiDi automatiquement. WebKitWebDriver des
         // versions Linux courantes ne le supporte pas : rester en W3C classic.
         "wdio:enforceWebDriverClassic": true,
         // Aucun browserName n'est imposé à WebKit : tauri-driver traduit cette
@@ -321,17 +320,8 @@ class NativeSession implements E2ESession {
         },
       };
       session.client = await remote({
-        protocol: "http",
         hostname: "127.0.0.1",
         port,
-        path: "/",
-        automationProtocol: "webdriver",
-        logLevel: "silent",
-        connectionRetryTimeout: 30_000,
-        connectionRetryCount: 0,
-        waitforTimeout: 15_000,
-        waitforInterval: 100,
-        strictSelectors: true,
         capabilities,
       });
       await session.client.setWindowSize(1400, 1000);

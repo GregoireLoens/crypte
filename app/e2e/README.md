@@ -1,8 +1,8 @@
 # E2E natif Tauri / WebDriver
 
 Harnais Linux isolé qui lance le **vrai binaire debug** de Crypte avec
-`tauri-driver`, `WebKitWebDriver` et un client W3C WebDriver classique via
-WebdriverIO. Vitest tourne en `environment: "node"`, avec un worker unique
+`tauri-driver`, `WebKitWebDriver` et le client W3C WebDriver classique
+`webdriver`. Vitest tourne en `environment: "node"`, avec un worker unique
 (`maxWorkers: 1`, `fileParallelism: false`, `maxConcurrency: 1`).
 
 ## Installation manuelle des prérequis
@@ -14,19 +14,18 @@ harnais sont :
 
 ```sh
 cargo install tauri-driver --version 2.2.0 --locked
-npm --prefix app install --save-dev --save-exact webdriverio@10.2.0
+ npm --prefix app install --save-dev --save-exact webdriver@10.2.0
 ```
 
-`webdriverio@10.2.0` est la **seule dépendance JS supplémentaire**. Sa version
+`webdriver@10.2.0` est la **seule dépendance JS supplémentaire**. Sa version
 est volontairement épinglée ; les plages Node supportées sont celles de ce
 package (Node 22.23.4+, 24.22.1+ ou 26.12.1+ dans la branche majeure
 correspondante). `TAURI_DRIVER` et `WEBKIT_WEB_DRIVER` peuvent contenir des
 chemins absolus de remplacement.
 
 Ces packages sont uniquement des **devDependencies** : ils ne sont pas inclus
-dans l’AppImage. `npm audit` peut signaler des avis modérés dans les parseurs de
-sélecteurs ou de globs de WebdriverIO ; les sélecteurs du harnais sont statiques
-et locaux. `make security` bloque les vulnérabilités hautes et critiques.
+dans l’AppImage. `npm audit` doit rester sans vulnérabilité et `make security`
+bloque les vulnérabilités hautes et critiques.
 
 ## Lancement
 
@@ -42,7 +41,7 @@ Sous une CI Linux sans display :
 xvfb-run -a -s "-screen 0 1400x1000x24" ./scripts/test-e2e.sh
 ```
 
-Le script vérifie les exécutables, la version de Node et de WebdriverIO ainsi
+Le script vérifie les exécutables, la version de Node et de webdriver ainsi
 que `DISPLAY`, puis échoue avec une commande manuelle explicite si un prérequis
 manque. Il construit le binaire debug de manière incrémentale avec
 `npm --prefix app run tauri build -- --debug --no-bundle` et utilise des chemins
@@ -70,7 +69,7 @@ absolus pour le binaire, les drivers, le KDBX et la configuration Vitest.
   complet (driver intermédiaire, WebKitWebDriver et application) et supprime le
   contexte. Les signaux et l'événement `exit` ont un nettoyage de secours ; le
   trap du script supprime enfin tout le répertoire jetable.
-- WebdriverIO est en `logLevel: "silent"` et en WebDriver classic
+- Le client webdriver est en `logLevel: "silent"` et en WebDriver classic
   (`wdio:enforceWebDriverClassic`) pour éviter la négociation BiDi non supportée
   par certains WebKitWebDriver Linux. `GDK_BACKEND=x11` est imposé car la
   définition de `XDG_RUNTIME_DIR` ferait sinon préférer Wayland à GTK. Les
@@ -107,7 +106,7 @@ absolus pour le binaire, les drivers, le KDBX et la configuration Vitest.
 
 ## Intégration
 
-- `webdriverio@10.2.0` est épinglé dans les devDependencies et le lockfile.
+- `webdriver@10.2.0` est épinglé dans les devDependencies et le lockfile.
 - `make test-e2e` lance le harnais séparément de `make check`, qui effectue
   également le typecheck dédié via `npm --prefix app run check:e2e`.
 - Le job `e2e` de `.github/workflows/security.yml` installe Xvfb,
