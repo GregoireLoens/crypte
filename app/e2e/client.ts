@@ -15,6 +15,12 @@ type WaitOptions = {
   timeoutMsg?: string;
 };
 
+function isStaleElementError(error: unknown): boolean {
+  return (
+    error instanceof Error && error.message.includes("stale element reference")
+  );
+}
+
 export const Key = {
   Ctrl: "\uE009",
   NULL: "\uE000",
@@ -99,7 +105,13 @@ export class Browser {
   ): Promise<void> {
     const deadline = Date.now() + timeout;
     while (Date.now() <= deadline) {
-      if (await condition()) return;
+      try {
+        if (await condition()) return;
+      } catch (error) {
+        // Svelte peut remplacer un élément entre sa recherche et sa lecture.
+        // Seule cette course est réessayée ; les autres erreurs restent fatales.
+        if (!isStaleElementError(error)) throw error;
+      }
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       await delay(Math.min(interval, remaining));
